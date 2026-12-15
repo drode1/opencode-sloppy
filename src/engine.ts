@@ -9,7 +9,7 @@ export interface Change {
   after: string;
 }
 
-export async function plan(text: string, read: (path: string) => Promise<string>): Promise<Change[]> {
+export async function plan(text: string, read: (path: string) => Promise<string>, compact = true): Promise<Change[]> {
   const input = text.replaceAll("\r\n", "\n");
   if (!input.startsWith("@@:open ") || /[\r\0]/.test(input)) throw Error("Expected @@:open path");
   const { paths } = editInspect("sloppy", JSON.stringify({ input }));
@@ -58,7 +58,8 @@ export async function plan(text: string, read: (path: string) => Promise<string>
         result.files.some(f => f.op !== "update" || f.parseRegressed || "rejection" in f)) {
       const detail = (partial ? result.text.slice(partial.index + partial[0].length).split("\nCurrent file content")[0] : result.text)
         .replace(/\bsource\d+\.[a-z0-9]+\b/gi, name => originals.get(name)?.path ?? name);
-      throw Error(`Sloppy: no files written. Check all anchors and syntax. ${detail.slice(0, 1800)}`);
+      const message = compact ? detail.replace(/\n{3,}/g, "\n\n").trim().slice(0, 900) : detail.slice(0, 4000);
+      throw Error(`Sloppy: no files written. ${message}`);
     }
     return result.files.map(file => {
       const source = originals.get(file.displayPath);

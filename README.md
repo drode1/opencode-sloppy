@@ -1,6 +1,6 @@
 # opencode-sloppy
 
-Серверный плагин OpenCode V2. Меняет описание и обработчик штатного `patch` для моделей, которым OpenCode показывает этот инструмент. Не меняет выбор инструментов для других моделей. В Code Mode аргумент `tools.patch` остаётся строкой.
+Серверный плагин OpenCode V2. Для существующих файлов предлагает Sloppy в штатных инструментах `patch` и `edit`. OpenCode выбирает инструмент для модели. В Code Mode передайте текст ниже в `tools.patch(text)` или `tools.edit(text)`. Прямой вызов принимает объект `{ "input": "..." }` для `edit` и `{ "patchText": "..." }` для `patch`.
 
 ```text
 @@:open src/config.ts
@@ -17,6 +17,30 @@
 - Повторите `@@:find` для другой правки или `@@:open` для другого файла. Все операции относятся к исходному тексту.
 - Для буквального заголовка в теле поставьте перед ним `\`. Для пустой строки в конце тела нужен дополнительный перевод строки.
 - Для создания, удаления и переноса файла используйте штатный `*** Begin Patch` ... `*** End Patch` отдельным вызовом. Старые обновления также поддерживаются.
+
+## Настройки
+
+По умолчанию активны оба адаптера. Пример записи в `plugins`:
+
+```json
+{
+  "package": "git+file://{env:HOME}/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v0.2.0",
+  "options": {
+    "patch": true,
+    "edit": true,
+    "preferEditOverWrite": true,
+    "legacyCompatibility": true,
+    "diagnostics": "compact",
+    "metrics": true
+  }
+}
+```
+
+- `patch` и `edit` независимо включают адаптеры. Штатный `edit` вызывается внутри обоих для записи.
+- `preferEditOverWrite` меняет подсказку `write` при включённом `edit`. Новый файл или полная перезапись остаются доступны.
+- `legacyCompatibility` принимает старые объекты `edit` без преобразования точного поиска в нечёткий. Обычные пакеты `*** Begin Patch` всегда передаются встроенному `patch`, в том числе для операций с файлами.
+- `diagnostics`: `compact` ограничивает сообщение движка 900 символами, `full` - 4000. При частичном отказе не используйте вывод временной копии как состояние файла.
+- `metrics` добавляет в метаданные успешного вызова `sloppy` с именем инструмента, объёмом команды в байтах UTF-8, количеством файлов и временем в миллисекундах с учётом ожидания разрешений. Отдельного журнала, сетевой отправки и хранения содержимого в метриках нет.
 
 ## Исполнение
 
@@ -38,7 +62,7 @@ Forgejo Actions проверяет типы, тесты и согласован�
 Установка через доверенное локальное зеркало:
 
 ```bash
-OPENCODE_CONFIG_DIR="$HOME/.config/opencode" "/Applications/OpenCode (Rune).app/Contents/Resources/opencode-cli" plugin add "git+file://$HOME/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v0.1.0"
+OPENCODE_CONFIG_DIR="$HOME/.config/opencode" "/Applications/OpenCode (Rune).app/Contents/Resources/opencode-cli" plugin add "git+file://$HOME/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v0.2.0"
 ```
 
-Для отката удалите запись `opencode-sloppy` из `plugins` и проверьте, что `patch` снова описывает штатный формат.
+Для отката удалите запись `opencode-sloppy` из `plugins` и проверьте, что `patch` и `edit` снова используют штатный формат.
