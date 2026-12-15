@@ -53,10 +53,11 @@ export async function plan(text: string, read: (path: string) => Promise<string>
       return { written: request.content };
     });
     // 19.6.1 reports partial rejection in the rendered outcome, not isError.
-    if (result.isError || result.files.length !== paths.length ||
-        result.text.includes("Rejected the operations below") ||
+    const partial = /^Rejected the operations below; the payload's other operations were applied\..*$/m.exec(result.text);
+    if (result.isError || result.files.length !== paths.length || partial ||
         result.files.some(f => f.op !== "update" || f.parseRegressed || "rejection" in f)) {
-      const detail = result.text.replace(/^[\s\S]*?Rejected the operations below[^\n]*\n/, "");
+      const detail = (partial ? result.text.slice(partial.index + partial[0].length).split("\nCurrent file content")[0] : result.text)
+        .replace(/\bsource\d+\.[a-z0-9]+\b/gi, name => originals.get(name)?.path ?? name);
       throw Error(`Sloppy: no files written. Check all anchors and syntax. ${detail.slice(0, 1800)}`);
     }
     return result.files.map(file => {

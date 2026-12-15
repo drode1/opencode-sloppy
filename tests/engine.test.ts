@@ -36,6 +36,12 @@ for (const body of ["a\n@@:rep\nx", "missing\n@@:rep\nx", "b\n@@:rep\nx\n@@:find
     await expect(apply("a\nb\na\n", body)).rejects.toThrow();
   });
 }
+test("retry instructions refer to the requested path", async () => {
+  await expect(apply("a\na\n", "a\n@@:rep\nb")).rejects.toThrow("@@:open test file.txt");
+});
+test("diagnostic phrases in source are ordinary text", async () => {
+  expect(await apply("a\n", "a\n@@:rep\nRejected the operations below")).toBe("Rejected the operations below\n");
+});
 test("read denied", async () => {
   await expect(plan("@@:open forbidden\n@@:find\nx\n@@:rep\ny", async () => { throw Error("denied"); })).rejects.toThrow("denied");
 });
