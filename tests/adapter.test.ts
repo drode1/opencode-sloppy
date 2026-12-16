@@ -175,3 +175,14 @@ test("actual context hook renders the configured Code Mode profile",async()=>{
   await hooks.context(event);
   expect(event.system[0].text).toBe(first);
 });
+
+test("refuse a block followed by a rename pair before any file is written",async()=>{
+  const code="export function drain() {\n  return 1;\n}\n";
+  const {run,edits}=await harness(()=>({type:"text",offset:1,content:code}));
+  const bad=`@@:open adapter.test.ts\n@@:find\n${code}@@:repn\ndrain\nflush\n`;
+  await expect(run(bad)).rejects.toThrow("@@:find\ndrain\n@@:repn\nflush");
+  await expect(run("@@:open engine.test.ts\n@@:find\n1\n@@:rep\n2\n"+bad)).rejects.toThrow("Ambiguous");
+  expect(edits).toEqual([]);
+  await run("@@:open adapter.test.ts\n@@:find\ndrain\n@@:repn\nflush");
+  expect(edits).toEqual([{path:"adapter.test.ts",oldString:code,newString:code.replace("drain","flush")}]);
+});

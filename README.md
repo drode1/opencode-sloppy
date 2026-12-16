@@ -11,7 +11,7 @@
 ```
 
 - `@@:rep` заменяет одно совпадение. При неоднозначности добавьте контекст. Пустое тело удаляет фрагмент.
-- `@@:repn` заменяет все совпадения. Для идентификатора учитываются границы слова.
+- `@@:repn` заменяет все совпадения. Для идентификатора учитываются границы слова. Если в поиске целый блок, а в замене две строки с исходным и новым именем, Sloppy остановится. Для переименования укажите только исходное имя в `@@:find` и только новое в `@@:repn`.
 - `@@:before` и `@@:after` вставляют текст около уникального фрагмента.
 - Строка `…` захватывает промежуток в поиске и переносит его в замену.
 - Повторите `@@:find` для другой правки или `@@:open` для другого файла. Все операции относятся к исходному тексту.
@@ -56,7 +56,7 @@ timeout: 5000
 
 ```json
 {
-  "package": "git+file://{env:HOME}/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v1.1.1",
+  "package": "git+file://{env:HOME}/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v1.1.2",
   "options": {
     "patch": true,
     "edit": true,
@@ -106,7 +106,7 @@ Forgejo Actions проверяет типы, тесты и согласован�
 Установка через доверенное локальное зеркало:
 
 ```bash
-OPENCODE_CONFIG_DIR="$HOME/.config/opencode" "/Applications/OpenCode Dev.app/Contents/Resources/opencode-cli" plugin add "git+file://$HOME/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v1.1.1"
+OPENCODE_CONFIG_DIR="$HOME/.config/opencode" "/Applications/OpenCode Dev.app/Contents/Resources/opencode-cli" plugin add "git+file://$HOME/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v1.1.2"
 ```
 
 Для отката удалите запись `opencode-sloppy` из `plugins` и проверьте, что `patch` и `edit` снова используют штатный формат.

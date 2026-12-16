@@ -208,6 +208,11 @@ export async function plan(text: string, read: (path: string) => Promise<string 
       const rest = op.slice(header[0].length);
       const needle = rest.split(/\n@@:/)[0].replace(/^\\@@:/gm, "@@:");
       if (!needle) throw Error("Empty anchor; no files written");
+      // A block followed by two bare names is often a malformed rename.
+      // Never silently turn the entire matched block into those two lines.
+      const pair = /\n@@:repn[ \t]*\n[ \t]*([\p{L}_$][\p{L}\p{N}_$]*)[ \t]*\n[ \t]*([\p{L}_$][\p{L}\p{N}_$]*)\s*$/u.exec(rest);
+      if (pair && needle !== pair[1] && needle.includes(pair[1]))
+        throw Error(`Ambiguous @@:repn; no files written. For a rename use:\n@@:find\n${pair[1]}\n@@:repn\n${pair[2]}\nFor one block use @@:rep.`);
       let start = 0, end = base.length;
       if (header[1]) {
         const lines = base.split("\n");
