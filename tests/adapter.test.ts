@@ -150,3 +150,15 @@ test("coordinates require a matching session read, including preview",async()=>{
   await run(op);
   expect(edits).toHaveLength(1);
 });
+
+test("help returns optional syntax without reading or editing",async()=>{
+  const {run,edits,tools}=await harness(()=>{throw Error("unexpected read");});
+  expect(await run("@@:help")).toMatchObject({output:{preview:expect.stringContaining("@@:symbol")}});
+  expect(await tools.edit.execute({input:"@@:help"},{})).toMatchObject({output:expect.stringContaining("@@:preview")});
+  expect(edits).toEqual([]);
+});
+test("syntax recovery does not turn a failed request into a write",async()=>{
+  const {run,edits}=await harness(fixture);
+  await expect(run(request.replace("@@:find","@@:repn"))).rejects.toThrow("oldName");
+  expect(edits).toEqual([]);
+});

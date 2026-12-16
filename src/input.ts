@@ -5,7 +5,7 @@ export function editInput(legacy: boolean, codeMode = false) {
   const json = () => ({
     type: "object",
     properties: {
-      input: { type: "string", description: "Preferred: Sloppy text starting with @@:open path" },
+      input: { type: "string", description: "Edit text" },
       ...(allowObject ? {
         path: { type: "string" }, oldString: { type: "string" }, newString: { type: "string" },
         replaceAll: { type: "boolean" },
@@ -23,7 +23,8 @@ export function editInput(legacy: boolean, codeMode = false) {
         if (value && typeof value === "object" && !Array.isArray(value)) {
           const fields = Object.keys(value);
           const data = value as Record<string, unknown>;
-          if (fields.length === 1 && typeof data.input === "string" && /^(?:@@:preview\r?\n)?@@:open /.test(data.input.trimStart()))
+          if (fields.length === 1 && typeof data.input === "string" &&
+              (data.input.trim()==="@@:help" || /^(?:@@:preview\r?\n)?@@:open /.test(data.input.trimStart())))
             return { value };
           if (legacy && fields.every(k => ["path", "oldString", "newString", "replaceAll"].includes(k)) &&
               typeof data.path === "string" && data.path.length &&

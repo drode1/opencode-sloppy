@@ -1,5 +1,7 @@
 import { Plugin } from "@opencode/plugin";
-import { editDescription, editDiffString } from "@oh-my-pi/pi-natives";
+import { Adaptive } from "./adaptive.js";
+import { catalog, instructions } from "./prompts.js";
+import { editDiffString } from "@oh-my-pi/pi-natives";
 import { realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Metrics, Snapshots, lock, editArgs } from "./state.js";
@@ -8,13 +10,6 @@ import { relative, resolve } from "node:path";
 import { plan, type Change } from "./engine.js";
 import { editInput } from "./input.js";
 
-const summary = `Use Sloppy to edit existing files. Example:
-@@:open file.ts
-@@:find
-old
-@@:rep
-new
-Empty @@:rep deletes. @@:repn replaces all (whole words for identifiers). A literal … line on both sides preserves omitted lines. Insert using separate lines: @@:find, exact line, @@:before or @@:after, new lines. Repeat @@:find or @@:open in one call. No +/- prefixes. After read, @@:find 42 or 40-60 restricts lines. Prefix @@:preview on its own line for a dry run. @@:symbol Name or Class::method then @@:before/after or @@:rename newName (local Mason references).`;
 const writeHint = "Use write to create files or for an intentional full rewrite. Prefer edit with Sloppy for changes to existing files.";
 
 type Editor = Parameters<Parameters<Plugin.Context["tool"]["transform"]>[0]>[0];
@@ -131,17 +126,27 @@ export default Plugin.define({
         cache.remember(key,event.result.output as Parameters<Snapshots["remember"]>[1]);
       if (event.tool === "write" || (event.tool === "edit" && event.result.metadata?.engine !== "sloppy")) cache.forget(key);
     });
-    await ctx.session.hook("context", event => {
-      const mode = metrics.bind(event.sessionID,`${event.model.providerID}/${event.model.id}`,profile);
+    const legacy = options.legacyCompatibility !== false;
+    const adaptive = new Adaptive(options.metrics === false ? undefined : ctx.storage, profile,
+      legacy && options.nativeFallback !== false);
+    await ctx.session.hook("context", async event => {
+      const {sessionID,model} = event;
+      const name = `${model.providerID}/${model.id}`;
+      const mode = await adaptive.bind(sessionID,name,event.tools.patch || event.tools.edit ? "direct" : "code",
+        async () => (await ctx.session.get({sessionID})).tokens);
+      metrics.bind(sessionID,name,mode);
       for (const id of ["patch","edit"]) {
         const tool = event.tools[id];
-        if (!tool || !tool.description.includes("@@:open")) continue;
-        if (mode === "compact") tool.description = summary + (id === "patch" ? " Use *** Begin Patch for file operations." : "");
-        if (mode === "guided") tool.description += "\nRead first. For every whole identifier: @@:open a.ts\n@@:find\noldName\n@@:repn\nnewName";
+        if (tool?.description === instructions(id,"compact",false)) tool.description = instructions(id,mode,false);
       }
-      if (mode === "guided") event.system.push({type:"text",text:"For Sloppy edits read first. Use @@:repn for whole identifiers; @@:find 42 disambiguates a line. Retry with context."});
+      event.system.forEach((part,i) => {
+        if (part.type==="text" && part.text.includes(" // Sloppy:"))
+          event.system[i]={...part,text:catalog(part.text,mode)};
+      });
     });
-    const legacy = options.legacyCompatibility !== false;
+    await ctx.session.hook("experimental.idle", async ({sessionID}) => {
+      await adaptive.finish(sessionID,async () => (await ctx.session.get({sessionID})).tokens);
+    });
     await ctx.tool.transform(editor => {
       // Capture both built-ins before replacing edit. Internal writes must never re-enter Sloppy.
       const lsp = editor.get("lsp")?.execute;
@@ -159,8 +164,7 @@ export default Plugin.define({
         if (options[id] === false) continue;
         editor.update(id, tool => {
           const original = tool.execute;
-          const extra = id === "patch" ? " For create/delete/move use *** Begin Patch ... *** End Patch." : "";
-          tool.description = `${id === "edit" ? "Pass Sloppy text in the input field. " : ""}${summary}${extra}\n${editDescription("sloppy")}`;
+          tool.description = instructions(id,"compact",false);
           if (id === "edit") tool.input = editInput(legacy);
           const patchOutput = {type:"object",properties:{preview:{type:"string"}},additionalProperties:false};
           if (id === "patch") tool.output = patchOutput;
@@ -168,18 +172,24 @@ export default Plugin.define({
           const cm = tool.options?.codemode;
           if (cm && typeof cm === "object")
             tool.options = { ...tool.options, codemode: {
-              ...cm, description: summary + extra,
+              ...cm, description: instructions(id,"compact",true),
               ...(id === "edit" ? { input: editInput(legacy, true) } : {output:patchOutput}),
             } };
           tool.execute = async (input, context) => {
             const args = input as { patchText?: string; input?: string };
             const text = (id === "patch" ? args.patchText : args.input)?.trimStart().replaceAll("\r\n","\n");
+            if (text?.trim()==="@@:help") {
+              const content=instructions(id,"guided",true);
+              return {output:id==="patch"?{preview:content}:content,content};
+            }
             const start = performance.now();
             const native = !text?.startsWith("@@:");
             const preview = !!text?.startsWith("@@:preview\n");
             const bytes = Buffer.byteLength(text ?? JSON.stringify(input));
+            const fileOp = native && id==="patch" && /^\*\*\* (?:(?:Add|Delete) File|Move to):/m.test(text ?? "");
             const record = (changes:Change[], error?:string) => options.metrics === false ? {} : {
-              sloppy: metrics.record(context.sessionID,id,bytes,Math.round(performance.now()-start),native,preview,changes,error),
+              sloppy: {...metrics.record(context.sessionID,id,bytes,Math.round(performance.now()-start),native,preview,changes,error),
+                ...(!preview ? adaptive.observe(context.sessionID,native,bytes,error!==undefined,fileOp) : {})},
             };
             try {
               if (native) {
@@ -196,6 +206,10 @@ export default Plugin.define({
                 metadata:{files,engine:"sloppy",...record(changes)}};
             } catch (error) {
               record([],String(error));
+              if (!native && error instanceof Error && error.message.startsWith("Overlapping") && text?.includes("@@:repn"))
+                throw Error(error.message+" Use one @@:repn per identifier: it replaces every whole match.",{cause:error});
+              if (!native && error instanceof Error && /^(Expected @@:|Expected one replacement|Expected one declaration|Invalid line range)/.test(error.message))
+                throw Error(error.message+"\n"+instructions(id,"guided",true),{cause:error});
               throw error;
             }
           };
