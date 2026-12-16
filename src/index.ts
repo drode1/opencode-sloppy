@@ -140,7 +140,7 @@ export default Plugin.define({
         if (tool?.description === instructions(id,"compact",false)) tool.description = instructions(id,mode,false);
       }
       event.system.forEach((part,i) => {
-        if (part.type==="text" && part.text.includes(" // Sloppy:"))
+        if (part.type==="text" && part.text.includes(" // Sloppy"))
           event.system[i]={...part,text:catalog(part.text,mode)};
       });
     });

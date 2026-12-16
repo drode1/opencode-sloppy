@@ -4,6 +4,7 @@ import { editInput } from "../src/input.js";
 
 async function harness(read: (path: string, offset?: number) => object, options = {}, onEdit?: (args:{path:string;newString:string})=>void) {
   let after: Function;
+  const hooks:Record<string,Function>={};
   const edits: unknown[] = [];
   const make = (id: string) => ({
     description: id,
@@ -17,7 +18,7 @@ async function harness(read: (path: string, offset?: number) => object, options 
   await plugin.setup({
     options,
     location: { directory: import.meta.dir },
-    permission: { assert() {} }, session: { hook() {} },
+    permission: { assert() {} }, session: { hook(name:string,cb:Function) { hooks[name]=cb; } },
     tool: { hook(_name:string,fn:Function) { after=fn; }, transform(fn: Function) {
       fn({
         get: (id: keyof typeof tools | "read") => id === "read"
@@ -27,7 +28,7 @@ async function harness(read: (path: string, offset?: number) => object, options 
       });
     } },
   } as unknown as Parameters<typeof plugin.setup>[0]);
-  return { edits, tools, observe:(path:string,content:string)=>after({tool:"read",status:"completed",input:{path},result:{output:{type:"text",offset:1,content}}}), run: (patchText: string) => tools.patch.execute({ patchText }, {}) };
+  return { edits, tools, hooks, observe:(path:string,content:string)=>after({tool:"read",status:"completed",input:{path},result:{output:{type:"text",offset:1,content}}}), run: (patchText: string) => tools.patch.execute({ patchText }, {}) };
 }
 const request = "@@:open adapter.test.ts\n@@:find\nold\n@@:rep\nnew";
 test("join pages and forward native diff metadata", async () => {
@@ -161,4 +162,16 @@ test("syntax recovery does not turn a failed request into a write",async()=>{
   const {run,edits}=await harness(fixture);
   await expect(run(request.replace("@@:find","@@:repn"))).rejects.toThrow("oldName");
   expect(edits).toEqual([]);
+});
+
+test("actual context hook renders the configured Code Mode profile",async()=>{
+  const {tools,hooks}=await harness(fixture,{profile:"guided",metrics:false});
+  const desc=tools.edit.options.codemode.description.replaceAll("\n","\n  // ");
+  const event={sessionID:"s",model:{providerID:"p",id:"model"},tools:{execute:{}},
+    system:[{type:"text",text:"## Tools\n- tools.edit(input: string): Promise<string> // "+desc}]};
+  await hooks.context(event);
+  expect(event.system[0].text).toContain("@@:symbol");
+  const first=event.system[0].text;
+  await hooks.context(event);
+  expect(event.system[0].text).toBe(first);
 });
