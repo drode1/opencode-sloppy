@@ -62,7 +62,7 @@ Forgejo Actions проверяет типы, тесты и согласован�
 Установка через доверенное локальное зеркало:
 
 ```bash
-OPENCODE_CONFIG_DIR="$HOME/.config/opencode" "/Applications/OpenCode (Rune).app/Contents/Resources/opencode-cli" plugin add "git+file://$HOME/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v0.2.0"
+OPENCODE_CONFIG_DIR="$HOME/.config/opencode" "/Applications/OpenCode Dev.app/Contents/Resources/opencode-cli" plugin add "git+file://$HOME/.local/share/opencode-plugin-mirrors/opencode-sloppy.git#v0.2.0"
 ```
 
 Для отката удалите запись `opencode-sloppy` из `plugins` и проверьте, что `patch` и `edit` снова используют штатный формат.
