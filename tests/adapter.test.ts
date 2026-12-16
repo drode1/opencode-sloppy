@@ -2,21 +2,23 @@ import { expect, test } from "bun:test";
 import plugin from "../src/index.js";
 import { editInput } from "../src/input.js";
 
-async function harness(read: (path: string, offset?: number) => object, options = {}) {
+async function harness(read: (path: string, offset?: number) => object, options = {}, onEdit?: (args:{path:string;newString:string})=>void) {
+  let after: Function;
   const edits: unknown[] = [];
   const make = (id: string) => ({
     description: id,
     options: { permission: "edit", codemode: { pinned: true, description: id } },
     execute: async (input: unknown, context: object): Promise<unknown> => {
-      if (id === "edit") edits.push(input);
+      if (id === "edit") { edits.push(input); onEdit?.(input as {path:string;newString:string}); }
       return { legacy: input, metadata: { files: ["diff"] } };
     },
   });
   const tools = { edit: make("edit"), patch: make("patch"), write: make("write") };
   await plugin.setup({
     options,
-    location: { directory: "/project" },
-    tool: { transform(fn: Function) {
+    location: { directory: import.meta.dir },
+    permission: { assert() {} }, session: { hook() {} },
+    tool: { hook(_name:string,fn:Function) { after=fn; }, transform(fn: Function) {
       fn({
         get: (id: keyof typeof tools | "read") => id === "read"
           ? { execute: async ({ path, offset }: { path: string; offset?: number }) => ({ output: read(path, offset) }) }
@@ -25,15 +27,15 @@ async function harness(read: (path: string, offset?: number) => object, options 
       });
     } },
   } as unknown as Parameters<typeof plugin.setup>[0]);
-  return { edits, tools, run: (patchText: string) => tools.patch.execute({ patchText }, {}) };
+  return { edits, tools, observe:(path:string,content:string)=>after({tool:"read",status:"completed",input:{path},result:{output:{type:"text",offset:1,content}}}), run: (patchText: string) => tools.patch.execute({ patchText }, {}) };
 }
-const request = "@@:open file.txt\n@@:find\nold\n@@:rep\nnew";
+const request = "@@:open adapter.test.ts\n@@:find\nold\n@@:rep\nnew";
 test("join pages and forward native diff metadata", async () => {
   const { run, edits } = await harness((_, offset) => offset
     ? { type: "text", offset, content: "old" }
     : { type: "text", offset: 1, content: "first", next: 2 });
   expect(await run(request)).toMatchObject({ metadata: { files: ["diff"], engine: "sloppy" } });
-  expect(edits).toEqual([{ path: "file.txt", oldString: "first\nold", newString: "first\nnew" }]);
+  expect(edits).toEqual([{ path: "adapter.test.ts", oldString: "first\nold", newString: "first\nnew" }]);
 });
 test("stale read stops before edit", async () => {
   let reads = 0;
@@ -54,10 +56,10 @@ test("edit accepts Sloppy and keeps string result, metadata and native permissio
   expect(tools.edit.options.codemode.description).toContain("@@:open");
   expect(tools.write.description).toContain("intentional full rewrite");
   expect(await tools.edit.execute({ input: request }, {})).toMatchObject({
-    output: "Sloppy updated: file.txt",
+    output: "Sloppy updated: adapter.test.ts",
     metadata: { engine: "sloppy", files: ["diff"], sloppy: { tool: "edit", files: 1, bytes: Buffer.byteLength(request) } },
   });
-  expect(edits).toEqual([{ path: "file.txt", oldString: "old\n", newString: "new\n" }]);
+  expect(edits).toEqual([{ path: "adapter.test.ts", oldString: "old\n", newString: "new\n" }]);
 });
 test("legacy edit keeps exact substring and replaceAll semantics", async () => {
   const { tools, edits } = await harness(() => { throw Error("must not plan"); });
@@ -96,7 +98,7 @@ test("Cursor can submit native edit, Code Mode advertises just one required stri
 test("a partial rejection on a later file makes zero writes", async () => {
   const { tools, edits } = await harness(fixture);
   await expect(tools.edit.execute({
-    input: request + "\n@@:open other.txt\n@@:find\nmissing\n@@:rep\nother",
+    input: request + "\n@@:open engine.test.ts\n@@:find\nmissing\n@@:rep\nother",
   }, {})).rejects.toThrow("no files written");
   expect(edits).toEqual([]);
 });
@@ -104,4 +106,47 @@ test("a read denial propagates through edit", async () => {
   const { tools, edits } = await harness(() => { throw Error("read denied"); });
   await expect(tools.edit.execute({ input: request }, {})).rejects.toThrow("read denied");
   expect(edits).toEqual([]);
+});
+
+test("preview returns diff with zero edit calls",async()=>{
+  const {run,edits} = await harness(fixture);
+  const result = await run("@@:preview\n"+request);
+  expect(result).toMatchObject({output:{preview:expect.stringContaining("+1|new")}});
+  expect(edits).toEqual([]);
+});
+test("legacy profile leaves tools intact",async()=>{
+  const {tools} = await harness(fixture,{profile:"legacy"});
+  expect(tools.edit.description).toBe("edit");
+  expect(tools.patch.description).toBe("patch");
+});
+test("a physical alias makes the entire batch fail",async()=>{
+  const {run,edits} = await harness(fixture);
+  await expect(run(request+"\n"+request.replace("adapter","./adapter"))).rejects.toThrow("Duplicate target");
+  expect(edits).toEqual([]);
+});
+for (const external of [true,false]) test(`journal rollback, external change=${external}`,async()=>{
+  let text = "old\n";
+  const {run,edits} = await harness(path=>({type:"text",offset:1,content:path==="adapter.test.ts"?text:"old\n"}),{},
+    ({path,newString})=>{
+      if (path === "engine.test.ts") {
+        if (external) text = "third party\n";
+        throw Error("failed second");
+      }
+      text = newString;
+    });
+  await expect(run(request+"\n"+request.replace("adapter","engine"))).rejects.toThrow(external?"Rollback incomplete":"failed second");
+  expect(text).toBe(external?"third party\n":"old\n");
+  expect(edits).toHaveLength(external?2:3);
+});
+test("coordinates require a matching session read, including preview",async()=>{
+  const {run,observe,edits} = await harness(fixture);
+  const op = request.replace("find","find 1");
+  await expect(run(op)).rejects.toThrow("Read the requested");
+  await observe("adapter.test.ts","changed\n");
+  await expect(run(op)).rejects.toThrow("mismatch");
+  await observe("adapter.test.ts","old\n");
+  await run("@@:preview\n"+op);
+  expect(edits).toEqual([]);
+  await run(op);
+  expect(edits).toHaveLength(1);
 });
