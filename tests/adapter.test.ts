@@ -186,3 +186,16 @@ test("refuse a block followed by a rename pair before any file is written",async
   await run("@@:open adapter.test.ts\n@@:find\ndrain\n@@:repn\nflush");
   expect(edits).toEqual([{path:"adapter.test.ts",oldString:code,newString:code.replace("drain","flush")}]);
 });
+
+test("short rename requires a full read, never writes on preview or ambiguity",async()=>{
+  const {run,observe,edits}=await harness(fixture);
+  const path="adapter.test.ts";
+  const op="@@:open "+path+"\n@@:repn\nold\nnew";
+  await expect(run(op)).rejects.toThrow("Read the whole file");
+  await observe(path,"old\n");
+  await run("@@:preview\n"+op);
+  await expect(run(op+"\nextra")).rejects.toThrow();
+  expect(edits).toEqual([]);
+  await run(op);
+  expect(edits).toEqual([{path,oldString:"old\n",newString:"new\n"}]);
+});

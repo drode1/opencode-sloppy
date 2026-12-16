@@ -104,3 +104,14 @@ test("recover model insertion formats only at a unique line",async()=>{
   await expect(edit(s+s,"@@:before export function foo\n// public")).rejects.toThrow();
   await expect(edit(s,"@@:before export function fo\n// public")).rejects.toThrow();
 });
+
+test("strict short rename pairs, original coordinates and identifier boundaries",async()=>{
+  const s="drain drainAll drain\nold\nend\n";
+  const op="@@:repn\ndrain\nflush";
+  expect(await edit(s,op+"\n")).toBe("flush drainAll flush\nold\nend\n");
+  expect(await edit(s,"@@:repn\nold\nOLD\n@@:repn\nend\nEND\n")).toBe("drain drainAll drain\nOLD\nEND\n");
+  for(const bad of [op+"\nmore",op+"\n@@:repn\nflush\nthird",op+"\n@@:find\nold\n@@:rep\nx",
+    "@@:repn\nold\nend", "@@:repn\nold\nold","@@:repn\ndrai\nflush","@@:repn\nold\na b"])
+    await expect(edit(s,bad)).rejects.toThrow();
+  await expect(edit("x\n"+s,op,s)).rejects.toThrow("changed");
+});

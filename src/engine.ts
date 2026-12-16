@@ -173,6 +173,27 @@ function expandInsertion(body:string, source:string) {
   return `@@:find\n${hits[0]}\n@@:${direction}\n${value}`;
 }
 
+// Accept only a complete section of bare rename pairs. Never reinterpret a
+// replacement inside a normal @@:find or infer names from surrounding code.
+function expandRenames(raw:string, source:string) {
+  if (!raw.startsWith("@@:repn\n")) return raw;
+  const pairs = raw.slice("@@:repn\n".length).replace(/\n$/, "").split("\n@@:repn\n");
+  if (pairs.length > 128 || pairs.length * source.length > 67108864) throw Error("Split this batch");
+  const used = new Set<string>();
+  return pairs.map(pair => {
+    const match = /^([A-Za-z_]\w*)\n([A-Za-z_]\w*)$/.exec(pair);
+    if (!match) throw Error("Expected @@:find followed by @@:repn");
+    const [,from,to] = match;
+    if (from.length > 256 || to.length > 256) throw Error("Use explicit @@:find and @@:repn.");
+    if (from === to || used.has(from) || used.has(to) ||
+        !new RegExp(`\\b${from}\\b`).test(source) || new RegExp(`\\b${to}\\b`).test(source))
+      throw Error("Ambiguous short rename. Use explicit @@:find and @@:repn.");
+    used.add(from);
+    used.add(to);
+    return `@@:find\n${from}\n@@:repn\n${to}`;
+  }).join("\n");
+}
+
 export async function plan(text: string, read: (path: string) => Promise<string | Source>, compact = true, query?: Query): Promise<Change[]> {
   const input = text.replaceAll("\r\n", "\n");
   if (!input.startsWith("@@:open ") || /[\r\0]/.test(input) || input.length > 4194304) throw Error("Expected @@:open path");
@@ -184,13 +205,15 @@ export async function plan(text: string, read: (path: string) => Promise<string 
     const nl = section.indexOf("\n");
     const path = section.slice(7, nl).trim();
     const raw = section.slice(nl + 1);
-    if (!path || nl < 0 || !/^@@:(find|symbol|before|after)(?:\s|$)/.test(raw)) throw Error("Expected @@:find or @@:symbol");
+    if (!path || nl < 0 || !/^@@:(find|symbol|before|after|repn)(?:\s|$)/.test(raw)) throw Error("Expected @@:find or @@:symbol");
     const src = await read(path);
     const before = typeof src === "string" ? src : src.current;
     const base = typeof src === "string" ? src : src.base ?? before;
     if (base.includes("\0") || before.includes("\0")) throw Error(`Binary file: ${path}`);
     if (base.length > 4194304 || before.length > 4194304) throw Error("File exceeds Sloppy limit");
-    const body = expandInsertion(raw,base);
+    const body = expandInsertion(expandRenames(raw,base),base);
+    if (raw.startsWith("@@:repn\n") && typeof src !== "string" && src.seen && !src.seen(1,base.split("\n").length))
+      throw Error("Read the whole file before using short @@:repn.");
     const ops = body.split(/\n(?=@@:(?:find|symbol)(?:\s|$))/);
     if ((count += ops.length) > 128 || (work -= ops.length * base.length) < 0) throw Error("Split this batch");
     const changes: Span[] = [];

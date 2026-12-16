@@ -91,3 +91,31 @@ test("native code mode describes the validated legacy object",()=>{
   expect(catalog(text,"native")).toContain("input: {path:string,oldString:string");
   expect(catalog(text,"guided")).toContain("@@:symbol");
 });
+
+for (const [id,profile] of [
+  ["cursor/composer-2.5","composer"],
+  ["opencode/deepseek-v4.1-flash-free","deepseek"]
+] as const) {
+  test(`${id}: use compact from the first task and after five successes; respect explicit settings`,async()=>{
+    const store=memory();
+    const a=new Adaptive(store,"auto",true);
+    for (let i=0;i<7;i++) {
+      const session=`s${i}`;
+      expect(await a.bind(session,id,"code",tokens(0))).toBe("compact");
+      a.observe(session,false,100,false);
+      await a.finish(session,tokens(100));
+    }
+    expect(await new Adaptive(store,"auto",true).bind("new",id,"code",tokens(0))).toBe("compact");
+    expect(await new Adaptive(store,"compact",true).bind("manual",id,"code",tokens(0))).toBe("compact");
+    expect(await new Adaptive(store,"standard",true).bind("manual",id,"direct",tokens(0))).toBe("standard");
+    expect(await a.bind("unrelated",profile+"/model","code",tokens(0))).toBe("standard");
+    expect(await a.bind("similar","provider/"+profile+"extra","code",tokens(0))).toBe("standard");
+    for(let i=0;i<5;i++){
+      const session=`n${i}`;
+      await a.bind(session,id,"code",tokens(0));
+      a.observe(session,true,10,false);
+      await a.finish(session,tokens(50));
+    }
+    expect(await a.bind("native",id,"code",tokens(0))).toBe("native");
+  });
+}

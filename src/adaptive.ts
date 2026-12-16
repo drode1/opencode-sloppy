@@ -31,6 +31,7 @@ export function choose(model:string, h:History, fallback:boolean):Profile {
   if (fallback && s.tasks>=5 && n.tasks>=5 && n.success>=4 &&
       n.success/n.tasks >= s.success/s.tasks && perSuccess(n)<0.85*perSuccess(s)) return "native";
   if (s.calls>=5 && s.failures>s.calls/5) return "guided";
+  if (/^(?:composer|deepseek)(?:-|$)/i.test(model.slice(model.indexOf("/")+1))) return "compact";
   if (s.success>=5 && s.failures<=s.calls/10) return "compact";
   return /(?:astra|claude-(?:opus|sonnet)|grok)/i.test(model.split("/").slice(1).join("/")) ? "compact" : "standard";
 }
