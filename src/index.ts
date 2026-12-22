@@ -1,4 +1,4 @@
-import { Plugin } from "@opencode/plugin";
+import type { Plugin } from "@opencode/plugin";
 import { Adaptive } from "./adaptive.js";
 import { catalog, instructions } from "./prompts.js";
 import { editDiffString } from "@oh-my-pi/pi-natives";
@@ -107,7 +107,11 @@ async function apply(text: string, ctx: Host, context: Context, read: Execute, e
   }
 }
 
-export default Plugin.define({
+// `Plugin.define` only returns its argument. Doing the same here keeps @opencode/plugin a type-only import:
+// OpenCode then neither installs its ~220 packages with the plugin nor loads its module graph on start.
+const define = ((plugin: unknown) => plugin) as typeof Plugin.define;
+
+export default define({
   id: "opencode-sloppy",
   async setup(ctx) {
     const options = ctx.options ?? {};
