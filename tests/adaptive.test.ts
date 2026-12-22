@@ -18,6 +18,7 @@ test("cold profiles, provider isolation and pinned session",async()=>{
   await a.finish("s",tokens(50));
   expect(await a.bind("s",model,"code",tokens(1))).toBe("standard");
   const b=new Adaptive(store,"auto",true);
+  expect(await b.bind("s",model,"code",tokens(1))).toBe("standard");
   expect(await b.bind("fresh",model,"code",tokens(1))).toBe("guided");
   expect(await b.bind("new",model,"direct",tokens(1))).toBe("standard");
   expect(await b.bind("other","other/model","code",tokens(1))).toBe("standard");
@@ -44,7 +45,7 @@ test("aggregate deltas, concurrent sessions, mixed and empty turns",async()=>{
     }
     await a.finish(id,async()=>({input:12,output:15,reasoning:4,cache:{read:60,write:9}}));
   }));
-  expect([...store.data.values()][0].sloppy).toEqual({tasks:2,success:2,calls:4,failures:2,retries:2,bytes:14,
+  expect([...store.data.values()].find(row=>row.sloppy).sloppy).toEqual({tasks:2,success:2,calls:4,failures:2,retries:2,bytes:14,
     input:4,output:10,reasoning:4,read:20,write:8});
 });
 test("no storage reads or token queries when metrics disabled",async()=>{
@@ -83,7 +84,8 @@ test("skip unrelated file operations, mixed models and missing stats",async()=>{
   await a.bind("empty",model,"code",tokens(10));
   a.observe("empty",false,9,false);
   await a.finish("empty",tokens(10));
-  expect(store.data.size).toBe(0);
+  expect([...store.data.keys()].filter(k=>!k.startsWith("pin-v1-"))).toEqual([]);
+  expect(store.data.size).toBe(4);
 });
 test("native code mode describes the validated legacy object",()=>{
   const text="\n- tools.edit(/** Edit text */ input: string): Promise<string> // "+

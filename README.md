@@ -52,7 +52,7 @@ The original Rust engine from [OMP](https://github.com/can1357/oh-my-pi/tree/mai
 - `diagnostics`: `compact` (900 characters) or `full` (4000).
 - `profile`: `auto`, `compact`, `standard`, `guided`, `native` or `legacy` (adapters and stats off).
 - `nativeFallback`: lets `auto` recommend the native syntax when real usage shows it works better.
-- `metrics`: local numeric aggregates only (tasks, successes, calls, errors, bytes, tokens); no texts or paths.
+- `metrics`: local numeric aggregates and the automatic profile pinned by a hashed session/model/mode key across restarts (tasks, successes, calls, errors, bytes, tokens); no texts or paths.
 
 To roll back, remove the `opencode-sloppy` entry from `plugins`.
 

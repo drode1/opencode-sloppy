@@ -50,10 +50,16 @@ export class Adaptive {
     if (current?.key===key) return current.profile;
     const pin = session+"\0"+key;
     const history = valid(await this.store?.get(key).catch(()=>undefined));
-    const profile = this.pins.get(pin) ?? (this.profile==="auto" ? choose(model,history,this.fallback)
+    const storageKey = "pin-v1-"+createHash("sha256").update(pin).digest("hex");
+    const cached = this.pins.get(pin);
+    const saved = !cached && this.profile==="auto" ? await this.store?.get(storageKey).catch(()=>undefined) : undefined;
+    const restored = saved==="compact" || saved==="standard" || saved==="guided" || (saved==="native" && this.fallback) ? saved : undefined;
+    const profile:Profile = cached ?? restored ?? (this.profile==="auto" ? choose(model,history,this.fallback)
       : this.profile==="native" && this.fallback ? "native" : this.profile==="compact" || this.profile==="guided" ? this.profile : "standard");
     if (this.pins.size>=512) this.pins.delete(this.pins.keys().next().value!);
     this.pins.set(pin,profile);
+    if (!cached && !restored && this.profile==="auto")
+      await this.store?.set(storageKey,profile).catch(()=>console.warn("Sloppy: unable to persist session profile"));
     if (this.turns.size>=512) this.turns.delete(this.turns.keys().next().value!);
     const start = this.store ? await read().catch(()=>undefined) : undefined;
     this.turns.set(session,{key,start,tally:counters(),mixed:!!current,failed:false,profile,history});
