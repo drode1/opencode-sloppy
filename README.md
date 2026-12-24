@@ -70,4 +70,4 @@ MIT, see [LICENSE](LICENSE).
 
 ## Screenshots
 
-![Reading demo/config.ts before and after a Sloppy patch sets timeout to 5000](docs/screenshots/sloppy-patch.png)
+![OpenCode Desktop with demo data: a Sloppy patch changes timeout in demo/config.ts from 3000 to 5000, with a read before and after](docs/screenshots/sloppy-patch.png)

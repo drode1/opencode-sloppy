@@ -70,4 +70,4 @@ MIT, см. [LICENSE](LICENSE).
 
 ## Скриншоты
 
-![Чтение demo/config.ts, патч Sloppy и повторное чтение с timeout: 5000](docs/screenshots/sloppy-patch.png)
+![OpenCode Desktop с демо-данными: патч Sloppy меняет timeout в demo/config.ts с 3000 на 5000, чтение до и после](docs/screenshots/sloppy-patch.png)
