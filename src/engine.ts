@@ -1,3 +1,4 @@
+import { decodeAnchor, stripPatchTrailer } from "./input.js";
 import { structural, type Query } from "./symbol.js";
 import { diffLineRunsWithin, parseCodeStatus, EditSession, EditStore, editInspect } from "@oh-my-pi/pi-natives";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -40,7 +41,7 @@ async function nativeEdit(path: string, before: string, rest: string, compact: b
     if (result.isError || result.files.length !== 1 || file.displayPath !== name || file.op !== "update" ||
         file.parseRegressed || "rejection" in file) {
       const detail = result.text.replaceAll(name, () => path);
-      const message = compact ? detail.replace(/\n{3,}/g, "\n\n").trim().slice(0, 900) : detail.slice(0, 4000);
+      const message = compact ? detail.slice(0, 900) : detail.slice(0, 4000);
       throw Error(`Sloppy: no files written. ${message}`);
     }
     // Large snapshots are pruned by OMP; the write callback still receives the full text.
@@ -83,7 +84,7 @@ async function applyOne(path: string, target: string, rest: string, needle:strin
   // Exact whole-line substitution: no capture, escaping, indentation repair or newline decisions.
   const prefix = needle + "\n@@:rep\n";
   const replacement = rest.slice(prefix.length);
-  if (target.length > 32768 && rest.startsWith(prefix) && !/[\r\n\\…]/.test(needle) &&
+  if (target.length > 32768 && rest.startsWith(prefix) && !rest.includes("@@\u200b") && !/[\r\n\\…]/.test(needle) &&
       !/[\r\n\\…]/.test(replacement) && needle.trim() && replacement.trim() && !target.includes("\r")) {
     const at = target.indexOf(needle);
     if (at >= 0 && at === target.lastIndexOf(needle) && (!at || target[at-1] === "\n") &&
@@ -197,11 +198,11 @@ function expandRenames(raw:string, source:string) {
 export async function plan(text: string, read: (path: string) => Promise<string | Source>, compact = true, query?: Query): Promise<Change[]> {
   const input = text.replaceAll("\r\n", "\n");
   if (!input.startsWith("@@:open ") || /[\r\0]/.test(input) || input.length > 4194304) throw Error("Expected @@:open path");
-  const sections = input.split(/\n(?=@@:open )/);
+  const sections = stripPatchTrailer(input).split(/\n(?=@@:open )/);
   if (sections.length > 64) throw Error("Expected 1-64 files");
   const files: Change[] = [];
   let budget = 16777216, work = 67108864, count = 0;
-  for (const section of sections) {
+  for (const [sectionIndex, section] of sections.entries()) {
     const nl = section.indexOf("\n");
     const path = section.slice(7, nl).trim();
     const raw = section.slice(nl + 1);
@@ -218,7 +219,7 @@ export async function plan(text: string, read: (path: string) => Promise<string 
     if ((count += ops.length) > 128 || (work -= ops.length * base.length) < 0) throw Error("Split this batch");
     const changes: Span[] = [];
     const anchors: [number,number][] = [];
-    for (const op of ops) {
+    for (const [opIndex, op] of ops.entries()) {
       if (op.startsWith("@@:symbol ")) {
         if (base !== before || ops.length !== 1) throw Error("Read again and submit one symbol operation");
         changes.push(span(base, await structural(path, base, op, query)));
@@ -228,8 +229,11 @@ export async function plan(text: string, read: (path: string) => Promise<string 
       if (!header || op.split(/^@@:(?:repn?|before|after)[ \t]*$/m).length !== 2 ||
           /^@@:(?!(?:repn?|before|after)[ \t]*$)/m.test(op.slice(header[0].length)))
         throw Error("Expected one replacement per @@:find; no files written");
-      const rest = op.slice(header[0].length);
-      const needle = rest.split(/\n@@:/)[0].replace(/^\\@@:/gm, "@@:");
+      // Splitting consumes the newline that terminates the last body row.
+      // Restore it for blank rows, which can be the entire requested edit.
+      const followed = opIndex + 1 < ops.length || sectionIndex + 1 < sections.length;
+      const rest = op.slice(header[0].length) + (followed && op.endsWith("\n") ? "\n" : "");
+      const needle = decodeAnchor(rest.split(/\n@@:/)[0]);
       if (!needle) throw Error("Empty anchor; no files written");
       // A block followed by two bare names is often a malformed rename.
       // Never silently turn the entire matched block into those two lines.
