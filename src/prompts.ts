@@ -6,8 +6,8 @@ const compact = `Sloppy for existing files. Rename every whole identifier:
 oldName
 @@:repn
 newName
-For one unique block use @@:rep instead of @@:repn. Use @@:before/@@:after to insert. Repeat @@:find or @@:open in one call.`;
-const standard = compact + ` Include unique context in @@:find. No +/- prefixes. Example:
+For one unique block use @@:rep instead of @@:repn. Use @@:before/@@:after to insert. Repeat @@:find or @@:open in one repository per call. Match disjoint parts of the original text.`;
+const standard = compact + ` Include unique context in @@:find. No +/- prefixes. Escape literal header lines with a leading backslash. Example:
 @@:find
 first line
 old

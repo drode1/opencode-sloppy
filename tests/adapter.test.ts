@@ -199,3 +199,29 @@ test("short rename requires a full read, never writes on preview or ambiguity",a
   await run(op);
   expect(edits).toEqual([{path,oldString:"old\n",newString:"new\n"}]);
 });
+
+test("Sloppy keeps Git metadata separate from worktree files, even in preview",async()=>{
+  const reads:string[]=[];
+  const {run,tools,edits}=await harness(path=>{reads.push(path);return fixture();});
+  const batch=request+"\n"+request.replace("adapter.test.ts","../.git");
+  await expect(run("@@:preview\n"+batch)).rejects.toThrow("separate");
+  await expect(tools.edit.execute({input:batch},{})).rejects.toThrow("separate");
+  expect(reads).not.toContain("../.git");
+  expect(edits).toEqual([]);
+  expect(tools.patch.description).toContain("one repository per call");
+  await run(request.replace("adapter.test.ts","../README.md").replace("new","\\@@:open ../.git"));
+  expect(edits).toEqual([{path:"../README.md",oldString:"old\n",newString:"@@:open ../.git\n"}]);
+});
+
+test("an internal edit snapshot does not expose unseen rows to coordinates or short renames",async()=>{
+  let text="old\nhidden\n";
+  const {run,observe,edits}=await harness(()=>({...fixture(),content:text}),{},args=>{text=args.newString;});
+  await run(request);
+  const line=request.replace("find\nold","find 2\nhidden");
+  await expect(run(line)).rejects.toThrow("Read the requested");
+  await expect(run("@@:open adapter.test.ts\n@@:repn\nhidden\nvisible")).rejects.toThrow("Read the whole");
+  expect(edits).toHaveLength(1);
+  await observe("adapter.test.ts",text);
+  await run(line);
+  expect(text).toBe("new\nnew\n");
+});

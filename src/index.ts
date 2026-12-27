@@ -6,7 +6,8 @@ import { realpath } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Metrics, Snapshots, lock, editArgs } from "./state.js";
 import type { Reference } from "./symbol.js";
-import { relative, resolve } from "node:path";
+import { repo } from "@oh-my-pi/pi-natives/vcs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { plan, type Change } from "./engine.js";
 import { editInput } from "./input.js";
 
@@ -18,6 +19,21 @@ type Context = Parameters<Execute>[1];
 
 type Host = Plugin.Context;
 const keyFor = (session:string, path:string) => `${session}\0${path}`;
+
+// A copied @@:open row must not extend a batch into another repository or its Git metadata.
+async function place(directory:string, path:string, target:string) {
+  for (const name of [target,resolve(directory,path)]) {
+    const parts = name.split(sep);
+    const git = parts.findIndex(part => process.platform === "win32"
+      ? /^(?:\.git|git~\d+)[. ]*(?::.*)?$/i.test(part) : part.toLowerCase() === ".git");
+    if (git >= 0) return "git:"+parts.slice(0,git+1).join(sep);
+  }
+  const root = repo(dirname(target))?.primaryRoot();
+  if (root) return "repo:"+await realpath(root);
+  const base = await realpath(directory);
+  const rel = relative(base,target);
+  return "dir:"+(isAbsolute(rel) || rel === ".." || rel.startsWith(".."+sep) ? dirname(target) : base);
+}
 
 async function apply(text: string, ctx: Host, context: Context, read: Execute, edit: Execute, compact: boolean,
   cache: Snapshots, preview: boolean, lsp?: Execute) {
@@ -48,10 +64,18 @@ async function apply(text: string, ctx: Host, context: Context, read: Execute, e
 
   const release: Array<() => void> = [];
   const targets = new Map<string,string>();
+  let firstPlace: string | undefined;
   try {
     const changes = await plan(text, async path => {
-      const current = await snapshot(path);
+      const firstRead = targets.size ? undefined : await snapshot(path);
       const target = await physical(path);
+      if (targets.size) {
+        const [first,physicalFirst] = targets.entries().next().value!;
+        firstPlace ??= await place(directory,first,physicalFirst);
+        if (await place(directory,path,target) !== firstPlace)
+          throw Error(`Use a separate call for ${path} outside the repository of ${first}. Escape literal @@:open rows with a leading backslash.`);
+      }
+      const current = firstRead ?? await snapshot(path);
       if ([...targets.values()].includes(target)) throw Error(`Duplicate target: ${path}`);
       release.push(lock(target));
       targets.set(path,target);
@@ -83,7 +107,7 @@ async function apply(text: string, ctx: Host, context: Context, read: Execute, e
           context.signal?.throwIfAborted();
           const result = await edit(editArgs(c),context);
           journal.push(c);
-          cache.remember(key(c.path),{type:"text",offset:1,content:c.after});
+          cache.remember(key(c.path),{type:"text",offset:1,content:c.after},false);
           files.push(...(result.metadata?.files ?? []));
         }
       } catch (error) {
