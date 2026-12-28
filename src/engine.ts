@@ -231,7 +231,8 @@ export async function plan(text: string, read: (path: string) => Promise<string 
         throw Error("Expected one replacement per @@:find; no files written");
       // Splitting consumes the newline that terminates the last body row.
       // Restore it for blank rows, which can be the entire requested edit.
-      const rest = op.slice(header[0].length).replace(/@@\u200b(?=\u200b*:(?:open|find|repn?|before|after)\b)/g, "@@");
+      const followed = opIndex + 1 < ops.length || sectionIndex + 1 < sections.length;
+      const rest = op.slice(header[0].length) + (followed && op.endsWith("\n") ? "\n" : "");
       const needle = decodeAnchor(rest.split(/\n@@:/)[0]);
       if (!needle) throw Error("Empty anchor; no files written");
       // A block followed by two bare names is often a malformed rename.
