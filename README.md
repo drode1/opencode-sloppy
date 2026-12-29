@@ -20,11 +20,11 @@ A server plugin for OpenCode V2. For existing files it offers the Sloppy edit fo
 - `@@:rep` replaces one match; `@@:repn` replaces all matches (word boundaries for identifiers).
 - `@@:before` and `@@:after` insert text next to a unique fragment.
 - A `…` line in the search spans a gap and carries it into the replacement.
-- `@@:find 42` or `@@:find 40-60` picks a match by line numbers from a `read` in the same session; `@@:preview` as the first line shows the diff without writing.
+- `@@:find 42` or `@@:find 40-60` picks a match by line numbers from a `read` in the same session. Coordinates and short renames require a fresh read after writes. Keep one repository per batch. `@@:preview` as the first line shows the diff without writing.
 - `@@:symbol Name` or `Class::method` targets a declaration; `@@:rename` needs `opencode-mason` loaded before Sloppy (LSP `references`).
 - Create, delete and move files with the standard `*** Begin Patch` … `*** End Patch` in a separate call.
 
-The original Rust engine from [OMP](https://github.com/can1357/oh-my-pi/tree/main/crates/edit/src/modes/sloppy) ships through `@oh-my-pi/pi-natives` 19.6.1; no separate OMP process is needed. A batch is checked operation by operation on the source text and is rejected as a whole before writing on any conflict.
+The original Rust engine from [OMP](https://github.com/can1357/oh-my-pi/tree/main/crates/edit/src/modes/sloppy) ships through `@oh-my-pi/pi-natives` 19.8.15; no separate OMP process is needed. A batch is checked operation by operation on the source text and is rejected as a whole before writing on any conflict.
 
 ## Install
 
@@ -70,4 +70,4 @@ MIT, see [LICENSE](LICENSE).
 
 ## Screenshots
 
-![Reading demo/config.ts before and after a Sloppy patch sets timeout to 5000](docs/screenshots/sloppy-patch.png)
+![OpenCode Desktop with demo data: a Sloppy patch changes timeout in demo/config.ts from 3000 to 5000, with a read before and after](docs/screenshots/sloppy-patch.png)

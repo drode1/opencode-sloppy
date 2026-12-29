@@ -15,8 +15,38 @@ test("insertions and deletion use original coordinates", async () => {
 test("capture the middle", async () => {
   expect(await apply("a\n🙂\nc\n", "a\n…\nc\n@@:rep\nA\n…\nC")).toBe("A\n🙂\nC\n");
 });
-test("preserve blank line at end of body", async () => {
-  expect(await apply("a\nb\nc\n", "b\n@@:rep\nB\n\n")).toBe("a\nB\n\nc\n");
+test("drop replacement spacing unless it is the only change", async () => {
+  expect(await apply("a\nb\nc\n", "b\n@@:rep\nB\n\n")).toBe("a\nB\nc\n");
+  expect(await apply("a\nb\nc\n", "b\n@@:rep\nb\n\n")).toBe("a\nb\n\nc\n");
+  expect(await apply("a\nb\nc\n", "b\n@@:rep\nb\n\n@@:find\nc\n@@:rep\nC")).toBe("a\nb\n\nC\n");
+});
+test("prefer the whole line and reject fuzzy changes to identifiers", async () => {
+  expect(await apply("foo\nfoobar\n", "foo\n@@:rep\nbar")).toBe("bar\nfoobar\n");
+  await expect(apply("return long_identifier_one;\n", "return long_identifier_two;\n@@:rep\nx")).rejects.toThrow();
+});
+test("a corrected retry preserves the complete multiline find", async () => {
+  const find = "let a = one(9);\nlet b = two(9);\n@@:rep\nx\n\n\ny";
+  const source = "let a = one(1);\nlet b = two(2);\n";
+  await expect(apply(source, find)).rejects.toThrow(`@@:open test file.txt\n@@:find\n${source}@@:rep\nx\n\n\ny`);
+  await expect(apply(source + source, find)).rejects.not.toThrow("@@:open test file.txt");
+});
+test("copied headers stay literal in large edits and coordinate checks", async () => {
+  for (const prefix of ["", "p\n".repeat(17000)])
+    expect(await apply(prefix+"old\n", "old\n@@:rep\n@@\u200b:open other")).toBe(prefix+"@@:open other\n");
+  const [change] = await plan("@@:open a.txt\n@@:find 2\n@@\u200b:open other\n@@:rep\nok", async () => "a\n@@:open other\n");
+  expect(change.after).toBe("a\nok\n");
+  expect(await apply("old\n", "old\n@@:rep\n@@\u200b\u200b:rep")).toBe("@@\u200b:rep\n");
+});
+test("unknown directives require quoting, including in coordinate anchors", async () => {
+  await expect(apply("a\n", "a\n@@:rep\n@@:mv file")).rejects.toThrow();
+  const [change] = await plan("@@:open a.txt\n@@:find 1\n\\@@:mv file\n@@:rep\n\\\\@@:find", async () => "@@:mv file\n");
+  expect(change.after).toBe("\\@@:find\n");
+});
+test("only a trailing unescaped patch closer is discarded", async () => {
+  for (const tail of ["*** End Patch", "*** END\tpatch\n\n```\n"])
+    expect(await apply("a\n", "a\n@@:rep\nb\n"+tail)).toBe("b\n");
+  expect(await apply("a\n", "a\n@@:rep\n\\*** End Patch")).toBe("*** End Patch\n");
+  expect(await apply("a\n", "a\n@@:rep\n*** End Patch\nb")).toBe("*** End Patch\nb\n");
 });
 for (const before of ["a\nb", "a\nb\n", "a\r\nb\r\n", "\ufeffa\r\nb", "a\nb\n\n"]) {
   test(`endings ${JSON.stringify(before)}`, async () => {

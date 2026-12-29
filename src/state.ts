@@ -18,7 +18,7 @@ function bounded<K,V>(map: Map<K,V>, key: K, value: V, limit: number) {
 
 type Page = { offset: number; content: string; next?: number; oversized?: boolean; type: string };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
-type Snapshot = {text: string; digest: string; offset: number; next?: number};
+type Snapshot = {shown: boolean; text: string; digest: string; offset: number; next?: number};
 export class Snapshots {
   private cache = new Map<string, Snapshot>();
   private size = 0;
@@ -26,7 +26,7 @@ export class Snapshots {
     this.size -= this.cache.get(key)?.text.length ?? 0;
     this.cache.delete(key);
   }
-  remember(key: string, page: Page) {
+  remember(key: string, page: Page, shown = true) {
     const old = this.cache.get(key);
     this.forget(key);
     if (page.type !== "text" || page.oversized || typeof page.content !== "string") return;
@@ -36,11 +36,11 @@ export class Snapshots {
     while (this.cache.size >= 256 || this.size + text.length > 8388608)
       this.forget(this.cache.keys().next().value!);
     this.size += text.length;
-    this.cache.set(key,{text, digest:hash(text), offset:append ? old.offset : page.offset, next:page.next});
+    this.cache.set(key,{shown,text, digest:hash(text), offset:append ? old.offset : page.offset, next:page.next});
   }
   seen(key:string,first:number,last:number) {
     const page = this.cache.get(key);
-    return !!page && first >= page.offset && (!page.next || last < page.next);
+    return !!page?.shown && first >= page.offset && (!page.next || last < page.next);
   }
   base(key: string, current: string) {
     const old = this.cache.get(key);
