@@ -48,7 +48,7 @@ The package includes a platform-specific Rust sidecar under `dist/sidecar/<platf
 }
 ```
 
-Install and upgrades fetch the plugin over Git SSH; change only the `#vX.Y.Z` tag in the same `package` entry to choose a release.
+Install and update the plugin from the Git package in `opencode.json` using SSH and a published tag. The tag points to a commit that contains `dist/`. Do not clone or copy plugin files manually, do not install through a Desktop plugin directory override, and do not delete plugin directories to upgrade.
 
 ## Options
 
@@ -60,7 +60,13 @@ Install and upgrades fetch the plugin over Git SSH; change only the `#vX.Y.Z` ta
 - `nativeFallback`: lets `auto` recommend the native syntax when real usage shows it works better.
 - `metrics`: local numeric aggregates and the automatic profile pinned by a hashed session/model/mode key across restarts (tasks, successes, calls, errors, bytes, tokens); no texts or paths.
 
-To roll back, change the `#vX.Y.Z` tag in the same `package` entry to an earlier release, for example `git+ssh://git@github.com/drode1/opencode-sloppy.git#v1.1.8`. OpenCode reinstalls that version; keep the `opencode-sloppy` entry in `plugins`.
+## Rollback
+
+To roll back, change the versioned tag in the same `git+ssh://` `package` entry in `opencode.json` to a previously published tag, then restart OpenCode. Rollback uses the same Git package and versioned ref, so there is no manual cloning, no Desktop plugin directory override, and no deletion of plugin folders. To list published tags without cloning the repository:
+
+```sh
+git ls-remote --tags git@github.com:drode1/opencode-sloppy.git 'refs/tags/v*'
+```
 
 ## Checks
 
