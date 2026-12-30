@@ -25,9 +25,9 @@ const cargoArgs = [
 
 execFileSync("cargo", cargoArgs, { cwd: root, stdio: "inherit" });
 
-const executable = targetEntry?.binary ?? (process.platform === "win32" ? "opencode-sloppy-sidecar.exe" : "opencode-sloppy-sidecar");
-const source = join(root, "target", ...(target ? [target] : []), profile, executable);
 const platform = targetEntry?.platform ?? `${process.platform}-${process.arch}`;
+const executable = targetEntry?.binary ?? (platform.startsWith("win32-") ? "opencode-sloppy-sidecar.exe" : "opencode-sloppy-sidecar");
+const source = join(root, "target", ...(target ? [target] : []), profile, executable);
 const destinationDirectory = join(root, "dist", "sidecar", platform);
 const destination = join(destinationDirectory, executable);
 mkdirSync(destinationDirectory, { recursive: true });

@@ -21,10 +21,14 @@ const archive = option("--archive");
 const matrix = JSON.parse(readFileSync(matrixPath, "utf8"));
 
 for (const entry of matrix) {
+  const windows = entry.platform.startsWith("win32-");
+  if (windows !== entry.binary.endsWith(".exe")) {
+    throw new Error(`Invalid sidecar name for ${entry.platform}: ${entry.binary}`);
+  }
   const path = join(root, "dist", "sidecar", entry.platform, entry.binary);
   const stat = statSync(path, { throwIfNoEntry: false });
   if (!stat?.isFile()) throw new Error(`Missing sidecar artifact: ${path}`);
-  if (!entry.platform.startsWith("win32-") && (stat.mode & 0o111) === 0) {
+  if (!windows && (stat.mode & 0o111) === 0) {
     throw new Error(`Sidecar is not executable: ${path}`);
   }
 }
