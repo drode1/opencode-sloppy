@@ -97,7 +97,12 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -f rust-toolchain.toml ]]; then
-            rustup target add wasm32-unknown-unknown
+            toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+            test -n "$toolchain"
+            bash .deploy/setup-rust.sh x86_64-unknown-linux-gnu 20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c "$toolchain"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            rustup target add wasm32-unknown-unknown --toolchain "$toolchain"
+            rustup override set "$toolchain"
             if [[ -f Cargo.lock ]]; then cargo fetch --locked; fi
           fi
           if [[ -f package-lock.json ]]; then npm ci; fi
@@ -167,8 +172,119 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  release:
+  sidecar_matrix:
     needs: [select, check]
+    if: needs.select.outputs.tag != ''
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.matrix.outputs.include }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.tag && format('refs/tags/{0}', needs.select.outputs.tag) || github.sha }}
+          persist-credentials: false
+      - id: matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          include=$(node -e 'const fs=require("fs"); process.stdout.write(JSON.stringify(JSON.parse(fs.readFileSync(".deploy/sidecar-platform-matrix.json", "utf8"))))')
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+
+  sidecar:
+    needs: [select, check, sidecar_matrix]
+    if: needs.select.outputs.tag != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.sidecar_matrix.outputs.include) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.tag && format('refs/tags/{0}', needs.select.outputs.tag) || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$toolchain"
+          bash .deploy/setup-rust.sh "${{ matrix.rustup_host }}" "${{ matrix.rustup_sha256 }}" "$toolchain"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup target add "${{ matrix.target }}" --toolchain "$toolchain"
+          rustup override set "$toolchain"
+          rustc --version
+      - name: Build sidecar for ${{ matrix.platform }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node .deploy/build-sidecar.mjs --release --target "${{ matrix.target }}"
+          test -f "dist/sidecar/${{ matrix.platform }}/${{ matrix.binary }}"
+          case "${{ matrix.platform }}" in
+            win32-*) ;;
+            *)
+              chmod 755 "dist/sidecar/${{ matrix.platform }}/${{ matrix.binary }}"
+              test -x "dist/sidecar/${{ matrix.platform }}/${{ matrix.binary }}"
+              ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sloppy-sidecar-${{ matrix.platform }}
+          path: dist/sidecar
+          if-no-files-found: error
+          retention-days: 1
+
+  package_matrix:
+    needs: [select, check, sidecar]
+    if: needs.select.outputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.select.outputs.tag && format('refs/tags/{0}', needs.select.outputs.tag) || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          test -n "$toolchain"
+          bash .deploy/setup-rust.sh x86_64-unknown-linux-gnu 20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c "$toolchain"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup override set "$toolchain"
+      - run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sloppy-sidecar-*
+          merge-multiple: true
+          path: dist/sidecar
+      - name: Verify sidecars and package
+        shell: bash
+        run: |
+          set -euo pipefail
+          node .deploy/restore-sidecar-modes.mjs
+          node .deploy/verify-sidecar-layout.mjs
+          out="$RUNNER_TEMP/packages-matrix"
+          mkdir -p "$out"
+          npm pack --ignore-scripts --pack-destination "$out"
+          archive=$(find "$out" -maxdepth 1 -type f -name '*.tgz' -print -quit)
+          test -n "$archive"
+          node .deploy/verify-sidecar-layout.mjs --archive "$archive"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-matrix
+          path: ${{ runner.temp }}/packages-matrix/
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [select, check, package_matrix]
     if: needs.select.outputs.tag != '' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -179,7 +295,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: packages
+          name: packages-matrix
           path: out
       - name: Publish verified tag
         env:

@@ -1,5 +1,5 @@
 {
-  "version": "1.1.8",
+  "version": "1.1.9",
   "files": [
     {
       "path": "package.json",
@@ -12,6 +12,14 @@
     {
       "path": "package-lock.json",
       "field": "packages[\"\"].version"
+    },
+    {
+      "path": "Cargo.toml",
+      "field": "package.version"
+    },
+    {
+      "path": "Cargo.lock",
+      "field": "package[0].version"
     }
   ],
   "artifacts": [

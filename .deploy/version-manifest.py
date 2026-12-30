@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import copy
 import json
 import os
 import re
@@ -26,7 +27,7 @@ def safe_path(root, relative):
 def load(path, root):
     try:
         with open(path, encoding="utf-8") as handle:
-            if path.endswith(".toml"):
+            if path.endswith((".toml", ".lock")):
                 return tomllib.loads(handle.read())
             return json.load(handle)
     except FileNotFoundError:
@@ -143,8 +144,6 @@ def write_json(path, document):
 
 
 def updated_toml(path, root, document, field, target):
-    if field != "version":
-        fail(f"{os.path.relpath(path, root)}: для TOML поддерживается только поле version")
     with open(path, encoding="utf-8", newline="") as handle:
         text = handle.read()
     pattern = r'''(?m)^([ \t]*version[ \t]*=[ \t]*)(["'])([^"'\r\n]*)(\2)([ \t]*(?:\#[^\r\n]*)?)(?=\r?$)'''
@@ -153,8 +152,8 @@ def updated_toml(path, root, document, field, target):
         fail(f"{os.path.relpath(path, root)}: нельзя безопасно обновить version")
     match = matches[0]
     result = text[: match.start(3)] + target + text[match.end(3) :]
-    expected = dict(document)
-    expected[field] = target
+    expected = copy.deepcopy(document)
+    put(expected, field, target)
     try:
         if tomllib.loads(result) != expected:
             fail(f"{os.path.relpath(path, root)}: изменение затрагивает другие поля")
@@ -188,7 +187,7 @@ def bump(root, config_path, target):
     toml_updates = {
         path: updated_toml(path, root, document, field, target)
         for path, _, document, field, _ in updates
-        if path.endswith(".toml")
+        if path.endswith((".toml", ".lock"))
     }
     config["version"] = target
     for _, _, document, field, _ in updates:
