@@ -34,7 +34,7 @@ The package includes a platform-specific Rust sidecar under `dist/sidecar/<platf
 
 ```json
 {
-  "package": "git+https://github.com/drode1/opencode-sloppy.git#vX.Y.Z",
+  "package": "git+ssh://git@github.com/drode1/opencode-sloppy.git#vX.Y.Z",
   "options": {
     "patch": true,
     "edit": true,
@@ -48,6 +48,8 @@ The package includes a platform-specific Rust sidecar under `dist/sidecar/<platf
 }
 ```
 
+Install and upgrades fetch the plugin over Git SSH; change only the `#vX.Y.Z` tag in the same `package` entry to choose a release.
+
 ## Options
 
 - `patch`, `edit`: turn each adapter on or off.
@@ -58,7 +60,7 @@ The package includes a platform-specific Rust sidecar under `dist/sidecar/<platf
 - `nativeFallback`: lets `auto` recommend the native syntax when real usage shows it works better.
 - `metrics`: local numeric aggregates and the automatic profile pinned by a hashed session/model/mode key across restarts (tasks, successes, calls, errors, bytes, tokens); no texts or paths.
 
-To roll back, remove the `opencode-sloppy` entry from `plugins`.
+To roll back, change the `#vX.Y.Z` tag in the same `package` entry to an earlier release, for example `git+ssh://git@github.com/drode1/opencode-sloppy.git#v1.1.8`. OpenCode reinstalls that version; keep the `opencode-sloppy` entry in `plugins`.
 
 ## Checks
 
