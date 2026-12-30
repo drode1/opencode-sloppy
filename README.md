@@ -24,7 +24,11 @@ A server plugin for OpenCode V2. For existing files it offers the Sloppy edit fo
 - `@@:symbol Name` or `Class::method` targets a declaration; `@@:rename` needs `opencode-mason` loaded before Sloppy (LSP `references`).
 - Create, delete and move files with the standard `*** Begin Patch` … `*** End Patch` in a separate call.
 
-The original Rust engine from [OMP](https://github.com/can1357/oh-my-pi/tree/main/crates/edit/src/modes/sloppy) ships through `@oh-my-pi/pi-natives` 19.8.15; no separate OMP process is needed. A batch is checked operation by operation on the source text and is rejected as a whole before writing on any conflict.
+The Sloppy planner runs in the packaged Rust sidecar over line-oriented v1 stdio RPC. The TypeScript adapter keeps OpenCode hooks, permissions, snapshots, writes, LSP serialization and tool registration; planning, conflict checks, rebase, syntax guards and structural edits run in Rust. A batch is rejected as a whole before writing on any conflict.
+
+## Runtime architecture
+
+The package includes a platform-specific Rust sidecar under `dist/sidecar/<platform>-<arch>`. `npm run check` builds it, runs the end-to-end package smoke test and verifies the package entries. UI and tool registration remain in the host adapter.
 
 ## Install
 

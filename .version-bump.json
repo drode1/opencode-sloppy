@@ -14,5 +14,7 @@
       "field": "packages[\"\"].version"
     }
   ],
-  "artifacts": []
+  "artifacts": [
+    "dist"
+  ]
 }

@@ -7,14 +7,18 @@
     ".": "./src/index.ts"
   },
   "files": [
-    "src"
+    "src",
+    "dist"
   ],
   "scripts": {
-    "test": "bun test",
+    "test": "npm run sidecar:build && bun test",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test && npm run version:check",
+    "check": "npm run typecheck && npm test && npm run version:check && npm run package:check",
     "version:check": "bash .deploy/validate-versions.sh",
-    "version:bump": "bash .deploy/bump-version.sh"
+    "version:bump": "bash .deploy/bump-version.sh",
+    "bundle": "npm run sidecar:build",
+    "sidecar:build": "bash scripts/build-sidecar.sh --release",
+    "package:check": "node scripts/check-package.mjs"
   },
   "dependencies": {
     "@oh-my-pi/pi-natives": "19.8.15"
