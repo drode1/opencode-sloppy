@@ -75,3 +75,12 @@ test("diagnostic phrases in source are ordinary text", async () => {
 test("read denied", async () => {
   await expect(plan("@@:open forbidden\n@@:find\nx\n@@:rep\ny", async () => { throw Error("denied"); })).rejects.toThrow("denied");
 });
+test("coordinates work in the lines already read", async () => {
+  const current = "a\nb\nc\nd\ne\n";
+  const source = { current, seen: (first: number, last: number) => first >= 2 && last <= 4 };
+  const edit = (range: string, find: string) => plan(`@@:open test.txt\n@@:find ${range}\n${find}\n@@:rep\nX`, async () => source);
+  expect((await edit("3", "c"))[0]!.after).toBe("a\nb\nX\nd\ne\n");
+  expect((await edit("2-4", "d"))[0]!.after).toBe("a\nb\nc\nX\ne\n");
+  await expect(edit("4-5", "e")).rejects.toThrow("Read the requested line range");
+  await expect(plan("@@:open test.txt\n@@:repn\na\nzed", async () => source)).rejects.toThrow("Read the whole file");
+});

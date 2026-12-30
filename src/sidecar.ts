@@ -6,6 +6,8 @@ import { createInterface } from "node:readline";
 import type { Query, Reference } from "./symbol.js";
 
 const PROTOCOL = "v1";
+// Far above the time for the largest accepted file. No answer by then means the sidecar is stuck.
+const REQUEST_LIMIT_MS = 30_000;
 let selectedSidecar: string | undefined;
 let client: SidecarClient | undefined;
 
@@ -45,10 +47,10 @@ function decode(value: string) {
 class SidecarClient {
   private readonly child;
   private readonly lines;
-  private pending: { command: string; resolve: (value: string[]) => void; reject: (error: unknown) => void } | undefined;
+  private pending: { command: string; timer: ReturnType<typeof setTimeout>; resolve: (value: string[]) => void; reject: (error: unknown) => void } | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private errorText = "";
-  private dead = false;
+  dead = false;
 
   constructor(executable: string) {
     this.child = spawn(executable, [], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
@@ -57,7 +59,13 @@ class SidecarClient {
     this.child.stderr.setEncoding("utf8").on("data", (text: string) => {
       this.errorText = (this.errorText + text).slice(-2048);
     });
-    this.child.on("error", error => this.fail(error));
+    this.child.stdin.on("error", () => {
+      // The exit handler reports why the sidecar stopped reading.
+    });
+    this.child.on("error", error => {
+      this.dead = true;
+      this.fail(error);
+    });
     this.child.on("exit", (code, signal) => {
       this.dead = true;
       this.fail(new Error(this.errorText || `Sloppy sidecar exited (${code ?? signal ?? "unknown"})`));
@@ -67,6 +75,7 @@ class SidecarClient {
   private onLine(line: string) {
     const pending = this.pending;
     if (!pending) return;
+    clearTimeout(pending.timer);
     this.pending = undefined;
     try {
       const parts = line.split("\t");
@@ -88,6 +97,7 @@ class SidecarClient {
   private fail(error: unknown) {
     const pending = this.pending;
     this.pending = undefined;
+    clearTimeout(pending?.timer);
     pending?.reject(error);
   }
 
@@ -102,23 +112,24 @@ class SidecarClient {
     if (this.dead) return Promise.reject(new Error("Sloppy sidecar is closed"));
     const request = [PROTOCOL, command, ...fields].join("\t") + "\n";
     return new Promise((resolve, reject) => {
-      this.pending = { command, resolve, reject };
-      try { this.child.stdin.write(request); }
-      catch (error) { this.pending = undefined; reject(error); }
+      const timer = setTimeout(() => this.close(new Error("Sloppy sidecar did not answer in time")), REQUEST_LIMIT_MS);
+      this.pending = { command, timer, resolve, reject };
+      this.child.stdin.write(request);
     });
   }
 
-  close() {
+  close(reason = new Error("Sloppy sidecar closed")) {
     if (this.dead) return;
     this.dead = true;
-    this.fail(new Error("Sloppy sidecar closed"));
+    this.fail(reason);
     this.lines.close();
     this.child.kill();
   }
 }
 
 function ensureClient() {
-  if (!client) client = new SidecarClient(sidecarPath());
+  // One that stopped is started again, so a crash does not end editing until OpenCode restarts.
+  if (!client || client.dead) client = new SidecarClient(sidecarPath());
   return client;
 }
 

@@ -27,6 +27,16 @@ function pathsFromInput(text: string) {
   });
 }
 
+// The pages read so far form one run of lines. Coordinates inside it are valid even when the rest is unread.
+function seenRange(seen: NonNullable<Source["seen"]>, lines: number): [number, number] {
+  let first = 1;
+  while (first <= lines && !seen(first, first)) first += 1;
+  if (first > lines) return [0, 0];
+  let last = first;
+  while (last < lines && seen(first, last + 1)) last += 1;
+  return [first, last];
+}
+
 export async function plan(
   text: string,
   read: (path: string) => Promise<string | Source>,
@@ -44,7 +54,7 @@ export async function plan(
     const normalizedLines = current.replaceAll("\r\n", "\n").split("\n").length;
     const seen = typeof source === "string" || !source.seen
       ? undefined
-      : source.seen(1, normalizedLines) ? [1, normalizedLines] as [number, number] : [0, 0] as [number, number];
+      : seenRange(source.seen, normalizedLines);
     sources.push({path, current, base, ...(seen ? {seen} : {})});
   }
   try {
