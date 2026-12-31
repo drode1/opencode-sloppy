@@ -17,18 +17,26 @@ A server plugin for OpenCode V2. For existing files it offers the Sloppy edit fo
   timeout: 5000,
 ```
 
-- `@@:rep` replaces one match; `@@:repn` replaces all matches (word boundaries for identifiers).
+- `@@:rep` replaces one match; `@@:repn` replaces all matches (word boundaries for identifiers). Several renames fit in one call.
 - `@@:before` and `@@:after` insert text next to a unique fragment.
 - A `…` line in the search spans a gap and carries it into the replacement.
 - `@@:find 42` or `@@:find 40-60` picks a match by line numbers from a `read` in the same session. Coordinates and short renames require a fresh read after writes. Keep one repository per batch. `@@:preview` as the first line shows the diff without writing.
 - `@@:symbol Name` or `Class::method` targets a declaration; `@@:rename` needs `opencode-mason` loaded before Sloppy (LSP `references`).
 - Create, delete and move files with the standard `*** Begin Patch` … `*** End Patch` in a separate call.
 
-The Sloppy planner runs in the packaged Rust sidecar over line-oriented v1 stdio RPC. The TypeScript adapter keeps OpenCode hooks, permissions, snapshots, writes, LSP serialization and tool registration; planning, conflict checks, rebase, syntax guards and structural edits run in Rust. A batch is rejected as a whole before writing on any conflict.
+A batch is rejected as a whole before writing on any conflict. If a later file cannot be written, the files already written are put back.
 
-## Runtime architecture
+Works with OpenCode V2; checked with OpenCode 2.7.0.
 
-The package includes a platform-specific Rust sidecar under `dist/sidecar/<platform>-<arch>`. `npm run check` builds it, runs the end-to-end package smoke test and verifies the package entries. UI and tool registration remain in the host adapter.
+## How it works
+
+Every edit goes through three parts:
+
+- **The oh-my-pi engine**, the native package `@oh-my-pi/pi-natives` 19.9.1: finds the text, replaces it, resolves symbols, compares line changes and checks syntax. Edits give the same result as in oh-my-pi.
+- **The Rust sidecar**, a small program in `dist/sidecar/<platform>-<arch>`: splits the batch, checks line numbers, conflicts and limits, moves the change when the file was edited outside, and puts the finished text together. Whatever depends on the text it asks from the engine. Each edit has a process of its own, which ends with the edit.
+- **The TypeScript adapter**: OpenCode tools, hooks, permissions, reads, writes and undo.
+
+The repository holds sidecars for `darwin-arm64` and `linux-x64`. The archive in a GitHub release also has `darwin-x64`, `linux-arm64`, `win32-x64` and `win32-arm64`. Without a sidecar for the platform the plugin leaves the built-in tools as they are and says so in the log.
 
 ## Install
 
@@ -75,6 +83,8 @@ npm ci
 npm run check
 bun scripts/bench.ts
 ```
+
+`npm run check` builds the sidecar for this platform, so it needs the Rust version from `rust-toolchain.toml`. It also checks that every sidecar in `dist/` was built from the current Rust sources. After a change in `src/*.rs`, run `npm run sidecar:build` on a Mac and commit `dist/sidecar/darwin-arm64`: the release job rebuilds only `linux-x64` and stops when the Mac one is outdated.
 
 ## License
 
