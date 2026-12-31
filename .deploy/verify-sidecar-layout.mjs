@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { requireCurrentSidecar } from "./sidecar-source.mjs";
 
 function option(name) {
   const index = process.argv.indexOf(name);
@@ -31,6 +32,7 @@ for (const entry of matrix) {
   if (!windows && (stat.mode & 0o111) === 0) {
     throw new Error(`Sidecar is not executable: ${path}`);
   }
+  requireCurrentSidecar(root, path);
 }
 if (archive) {
   const entries = new Set(execFileSync("tar", ["-tzf", resolve(archive)], { encoding: "utf8" })

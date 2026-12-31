@@ -38,28 +38,40 @@ export function choose(model:string, h:History, fallback:boolean):Profile {
 
 type Turn = {key:string; start?:Tokens; tally:Counts; native?:boolean;
   mixed:boolean; failed:boolean; profile:Profile; history:History};
+const hashed = (s:string) => createHash("sha256").update(s).digest("hex");
+const profileKey = (model:string,mode:string) => "profiles-v1-"+hashed(JSON.stringify([model,mode]));
+const pinKey = (pin:string) => "pin-v1-"+hashed(pin);
 const writes = new Map<string,Promise<void>>();
 export class Adaptive {
   private turns = new Map<string,Turn>();
   private pins = new Map<string,Profile>();
   constructor(private store:Store|undefined, private profile:unknown, private fallback:boolean) {}
 
+  private async restore(pin:string):Promise<Profile|undefined> {
+    const cached = this.pins.get(pin);
+    if (cached || this.profile!=="auto") return cached;
+    const saved = await this.store?.get(pinKey(pin)).catch(()=>undefined);
+    return saved==="compact" || saved==="standard" || saved==="guided" || (saved==="native" && this.fallback) ? saved : undefined;
+  }
+
+  // The profile the session already uses with this model. Starts no turn and chooses nothing new.
+  pinned(session:string,model:string,mode:string) {
+    return this.restore(session+"\0"+profileKey(model,mode));
+  }
+
   async bind(session:string,model:string,mode:string,read:()=>Promise<Tokens>) {
     const current = this.turns.get(session);
-    const key = "profiles-v1-"+createHash("sha256").update(JSON.stringify([model,mode])).digest("hex");
+    const key = profileKey(model,mode);
     if (current?.key===key) return current.profile;
     const pin = session+"\0"+key;
     const history = valid(await this.store?.get(key).catch(()=>undefined));
-    const storageKey = "pin-v1-"+createHash("sha256").update(pin).digest("hex");
-    const cached = this.pins.get(pin);
-    const saved = !cached && this.profile==="auto" ? await this.store?.get(storageKey).catch(()=>undefined) : undefined;
-    const restored = saved==="compact" || saved==="standard" || saved==="guided" || (saved==="native" && this.fallback) ? saved : undefined;
-    const profile:Profile = cached ?? restored ?? (this.profile==="auto" ? choose(model,history,this.fallback)
+    const restored = await this.restore(pin);
+    const profile:Profile = restored ?? (this.profile==="auto" ? choose(model,history,this.fallback)
       : this.profile==="native" && this.fallback ? "native" : this.profile==="compact" || this.profile==="guided" ? this.profile : "standard");
     if (this.pins.size>=512) this.pins.delete(this.pins.keys().next().value!);
     this.pins.set(pin,profile);
-    if (!cached && !restored && this.profile==="auto")
-      await this.store?.set(storageKey,profile).catch(()=>console.warn("Sloppy: unable to persist session profile"));
+    if (!restored && this.profile==="auto")
+      await this.store?.set(pinKey(pin),profile).catch(()=>console.warn("Sloppy: unable to persist session profile"));
     if (this.turns.size>=512) this.turns.delete(this.turns.keys().next().value!);
     const start = this.store ? await read().catch(()=>undefined) : undefined;
     this.turns.set(session,{key,start,tally:counters(),mixed:!!current,failed:false,profile,history});

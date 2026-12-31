@@ -1,264 +1,210 @@
 #![forbid(unsafe_code)]
 
-use opencode_sloppy::{plan, LspAnswer, PlanResponse, Record, Reference};
-use std::io::{self, BufRead, Write};
+//! One frame is a header row, `v2 <name> <byte length>...`, followed by the fields without separators.
+//! The host sends `plan`. The sidecar asks questions, each answered before the next one, and ends with `done` or
+//! `error`. To stop earlier, the host closes the pipe.
 
-const PROTOCOL: &str = "v1";
-type Result<T> = std::result::Result<T, String>;
+use opencode_sloppy::{plan, Edit, Failure, Host, Result, Run, RunKind, Source, SOURCE};
+use std::io::{self, BufRead, BufReader, Read, Write};
+
+const PROTOCOL: &str = "v2";
+const FRAME_LIMIT: usize = 134_217_728;
 
 fn main() {
-    let stdin = io::stdin();
-    let mut service = Service;
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(error) => {
-                eprintln!("Sloppy sidecar stdin error: {error}");
-                break;
-            }
-        };
-        let (response, stop) = service.handle(&line);
-        println!("{response}");
-        if let Err(error) = io::stdout().flush() {
-            eprintln!("Sloppy sidecar stdout error: {error}");
-            break;
-        }
-        if stop {
-            break;
-        }
+    if std::env::args().nth(1).as_deref() == Some("--source") {
+        println!("{SOURCE}");
+        return;
+    }
+    let mut wire = Wire {
+        input: BufReader::new(io::stdin()),
+        output: io::stdout(),
+    };
+    if let Err(error) = serve(&mut wire) {
+        eprintln!("Sloppy sidecar: {error}");
+        std::process::exit(1);
     }
 }
 
-struct Service;
-
-impl Service {
-    fn handle(&mut self, line: &str) -> (String, bool) {
-        let parts: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
-        let stop = parts.get(1).copied() == Some("shutdown");
-        let response = match self.dispatch(&parts) {
-            Ok(response) => response,
-            Err(error) => response_error(&error),
-        };
-        (response, stop)
+fn serve(wire: &mut Wire) -> io::Result<()> {
+    let Some((name, fields)) = wire.receive()? else {
+        return Ok(());
+    };
+    let ("plan", [text]) = (name.as_str(), fields.as_slice()) else {
+        return Err(invalid("a plan with one field expected"));
+    };
+    let mut session = Session { wire, broken: None };
+    let result = plan(text, &mut session);
+    if let Some(error) = session.broken {
+        return Err(error);
     }
-
-    fn dispatch(&mut self, parts: &[&str]) -> Result<String> {
-        if parts.first().copied() != Some(PROTOCOL) {
-            return Err("Unsupported Sloppy sidecar protocol".to_string());
+    match result {
+        Ok(changes) => {
+            let fields = changes
+                .iter()
+                .flat_map(|change| [change.path.as_str(), change.after.as_str()]);
+            wire.send("done", &fields.collect::<Vec<_>>())
         }
-        match parts.get(1).copied() {
-            Some("ping") => {
-                expect_len(parts, 2)?;
-                Ok(response_ok("ping", &[]))
-            }
-            Some("plan") => self.plan(parts),
-            Some("shutdown") => {
-                expect_len(parts, 2)?;
-                Ok(response_ok("shutdown", &[]))
-            }
-            Some(command) => Err(format!("Unknown Sloppy sidecar command: {command}")),
-            None => Err("Missing Sloppy sidecar command".to_string()),
-        }
-    }
-
-    fn plan(&self, parts: &[&str]) -> Result<String> {
-        expect_len(parts, 6)?;
-        let text = decode_text(parts[2], "patch text")?;
-        let records = decode_records(parts[4])?;
-        let answers = decode_answers(parts[5])?;
-        match plan(&text, &records, &answers)? {
-            PlanResponse::NeedLsp { path, line, column } => Ok(format!(
-                "{PROTOCOL}\tneed-lsp\tplan\t{}\t{line}\t{column}",
-                base64_encode(path.as_bytes())
-            )),
-            PlanResponse::Done(changes) => {
-                let mut fields = Vec::with_capacity(changes.len() * 3);
-                for change in changes {
-                    fields.push(base64_encode(change.path.as_bytes()));
-                    fields.push(base64_encode(change.before.as_bytes()));
-                    fields.push(base64_encode(change.after.as_bytes()));
-                }
-                Ok(response_ok("plan", &fields))
-            }
-        }
+        Err(Failure::Rejected(message)) => wire.send("error", &[&message]),
+        Err(Failure::Broken) => Err(invalid("the host cannot be asked")),
     }
 }
 
-fn expect_len(parts: &[&str], expected: usize) -> Result<()> {
-    if parts.len() == expected {
-        Ok(())
-    } else {
-        Err("Invalid Sloppy sidecar request fields".to_string())
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+struct Wire {
+    input: BufReader<io::Stdin>,
+    output: io::Stdout,
+}
+
+impl Wire {
+    fn send(&mut self, name: &str, fields: &[&str]) -> io::Result<()> {
+        let mut header = format!("{PROTOCOL} {name}");
+        for field in fields {
+            header.push_str(&format!(" {}", field.len()));
+        }
+        header.push('\n');
+        let mut output = self.output.lock();
+        output.write_all(header.as_bytes())?;
+        for field in fields {
+            output.write_all(field.as_bytes())?;
+        }
+        output.flush()
+    }
+
+    /// Nothing means that the host closed the pipe.
+    fn receive(&mut self) -> io::Result<Option<(String, Vec<String>)>> {
+        let mut header = Vec::new();
+        (&mut self.input)
+            .take(4096)
+            .read_until(b'\n', &mut header)?;
+        if header.is_empty() {
+            return Ok(None);
+        }
+        let header = String::from_utf8(header).map_err(|_| invalid("header is not text"))?;
+        let mut words = header
+            .strip_suffix('\n')
+            .ok_or_else(|| invalid("header is not complete"))?
+            .split(' ');
+        if words.next() != Some(PROTOCOL) {
+            return Err(invalid("unsupported protocol"));
+        }
+        let name = words.next().unwrap_or_default().to_string();
+        let mut fields = Vec::new();
+        for word in words {
+            let size = word
+                .parse::<usize>()
+                .ok()
+                .filter(|size| *size <= FRAME_LIMIT);
+            let mut field = vec![0; size.ok_or_else(|| invalid("invalid field length"))?];
+            self.input.read_exact(&mut field)?;
+            fields.push(String::from_utf8(field).map_err(|_| invalid("field is not text"))?);
+        }
+        Ok(Some((name, fields)))
     }
 }
 
-fn decode_records(field: &str) -> Result<Vec<Record>> {
-    let text = decode_text(field, "file records")?;
-    let mut result = Vec::new();
-    for line in text.lines() {
-        let parts = line.split('\t').collect::<Vec<_>>();
-        if parts.len() != 5 {
-            return Err("Invalid Sloppy file record".to_string());
+struct Session<'a> {
+    wire: &'a mut Wire,
+    /// Why the pipe to the host cannot be used any more.
+    broken: Option<io::Error>,
+}
+
+impl Session<'_> {
+    fn ask(
+        &mut self,
+        name: &str,
+        fields: &[&str],
+    ) -> Result<std::result::Result<Vec<String>, String>> {
+        let answer = self
+            .wire
+            .send(name, fields)
+            .and_then(|()| self.wire.receive());
+        match answer {
+            Ok(Some((name, fields))) if name == "answer" => Ok(Ok(fields)),
+            Ok(Some((name, mut fields))) if name == "failed" && fields.len() == 1 => {
+                Ok(Err(fields.remove(0)))
+            }
+            other => {
+                self.broken = Some(
+                    other
+                        .err()
+                        .unwrap_or_else(|| invalid("no valid answer from the host")),
+                );
+                Err(Failure::Broken)
+            }
         }
-        let path = decode_text(parts[0], "file path")?;
-        let current = decode_text(parts[1], "current source")?;
-        let base = decode_text(parts[2], "base source")?;
-        let seen_start = if parts[3].is_empty() {
-            None
-        } else {
-            Some(
-                parts[3]
-                    .parse()
-                    .map_err(|_| "Invalid seen range".to_string())?,
-            )
-        };
-        let seen_end = if parts[4].is_empty() {
-            None
-        } else {
-            Some(
-                parts[4]
-                    .parse()
-                    .map_err(|_| "Invalid seen range".to_string())?,
-            )
-        };
-        result.push(Record {
-            path,
+    }
+
+    /// An answer that has to be there. The host ends the plan instead when it cannot give one.
+    fn need(&mut self, name: &str, fields: &[&str]) -> Result<Vec<String>> {
+        self.ask(name, fields)?.map_err(Failure::Rejected)
+    }
+
+    fn one(&mut self, name: &str, fields: &[&str]) -> Result<String> {
+        self.need(name, fields)?.pop().ok_or_else(|| self.bad())
+    }
+
+    fn bad(&mut self) -> Failure {
+        self.broken = Some(invalid("incomplete answer from the host"));
+        Failure::Broken
+    }
+}
+
+impl Host for Session<'_> {
+    fn read(&mut self, path: &str) -> Result<Source> {
+        let mut fields = self.need("read", &[path])?.into_iter();
+        let current = fields.next().ok_or_else(|| self.bad())?;
+        Ok(Source {
             current,
-            base,
-            seen_start,
-            seen_end,
-        });
+            base: fields.next(),
+        })
     }
-    Ok(result)
-}
 
-fn decode_answers(field: &str) -> Result<Vec<LspAnswer>> {
-    let text = decode_text(field, "LSP answers")?;
-    if text.is_empty() {
-        return Ok(Vec::new());
+    fn seen(&mut self, path: &str, first: usize, last: usize) -> Result<bool> {
+        Ok(self.one("seen", &[path, &first.to_string(), &last.to_string()])? == "1")
     }
-    let mut result = Vec::new();
-    for line in text.lines() {
-        let parts = line.split('\t').collect::<Vec<_>>();
-        if parts.len() != 4 {
-            return Err("Invalid LSP answer".to_string());
+
+    fn edit(&mut self, edit: Edit<'_>) -> Result<std::result::Result<String, String>> {
+        let whole = if edit.whole { "1" } else { "0" };
+        let mut fields = vec![edit.path, whole, edit.operation];
+        fields.extend(edit.target);
+        match self.ask("edit", &fields)? {
+            Ok(mut fields) => fields.pop().map(Ok).ok_or_else(|| self.bad()),
+            Err(message) => Ok(Err(message)),
         }
-        let path = decode_text(parts[0], "LSP path")?;
-        let line_number = parts[1]
-            .parse()
-            .map_err(|_| "Invalid LSP line".to_string())?;
-        let column = parts[2]
-            .parse()
-            .map_err(|_| "Invalid LSP column".to_string())?;
-        let reference_text = decode_text(parts[3], "LSP references")?;
-        let mut references = Vec::new();
-        for reference in reference_text.lines() {
-            let fields = reference.split('\t').collect::<Vec<_>>();
-            if fields.len() != 5 {
-                return Err("Invalid LSP reference".to_string());
-            }
-            references.push(Reference {
-                uri: decode_text(fields[0], "LSP URI")?,
-                start_line: fields[1]
-                    .parse()
-                    .map_err(|_| "Invalid LSP range".to_string())?,
-                start_character: fields[2]
-                    .parse()
-                    .map_err(|_| "Invalid LSP range".to_string())?,
-                end_line: fields[3]
-                    .parse()
-                    .map_err(|_| "Invalid LSP range".to_string())?,
-                end_character: fields[4]
-                    .parse()
-                    .map_err(|_| "Invalid LSP range".to_string())?,
-            });
-        }
-        result.push(LspAnswer {
-            path,
-            line: line_number,
-            column,
-            references,
-        });
     }
-    Ok(result)
-}
 
-fn response_ok(command: &str, fields: &[String]) -> String {
-    let mut response = format!("{PROTOCOL}\tok\t{command}");
-    for field in fields {
-        response.push('\t');
-        response.push_str(field);
+    fn symbol(&mut self, path: &str, operation: &str) -> Result<String> {
+        self.one("symbol", &[path, operation])
     }
-    response
-}
 
-fn response_error(error: &str) -> String {
-    format!("{PROTOCOL}\terror\t{}", base64_encode(error.as_bytes()))
-}
-
-fn decode_text(field: &str, label: &str) -> Result<String> {
-    let bytes = base64_decode(field).map_err(|error| format!("Invalid {label}: {error}"))?;
-    String::from_utf8(bytes).map_err(|_| format!("{label} must be UTF-8"))
-}
-
-fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let first = chunk[0];
-        let second = chunk.get(1).copied();
-        let third = chunk.get(2).copied();
-        output.push(ALPHABET[(first >> 2) as usize] as char);
-        output
-            .push(ALPHABET[(((first & 0x03) << 4) | (second.unwrap_or(0) >> 4)) as usize] as char);
-        output.push(second.map_or('=', |value| {
-            ALPHABET[(((value & 0x0f) << 2) | (third.unwrap_or(0) >> 6)) as usize] as char
-        }));
-        output.push(third.map_or('=', |value| ALPHABET[(value & 0x3f) as usize] as char));
-    }
-    output
-}
-
-fn base64_decode(value: &str) -> Result<Vec<u8>> {
-    if value.is_empty() {
-        return Ok(Vec::new());
-    }
-    let bytes = value.as_bytes();
-    if bytes.len() % 4 != 0 {
-        return Err("invalid base64 length".to_string());
-    }
-    let mut output = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.chunks(4) {
-        let a = base64_value(chunk[0]).ok_or_else(|| "invalid base64 character".to_string())?;
-        let b = base64_value(chunk[1]).ok_or_else(|| "invalid base64 character".to_string())?;
-        let c = if chunk[2] == b'=' {
-            0
-        } else {
-            base64_value(chunk[2]).ok_or_else(|| "invalid base64 character".to_string())?
+    fn runs(&mut self, path: &str) -> Result<Option<Vec<Run>>> {
+        let fields = self.need("runs", &[path])?;
+        let Some(text) = fields.first() else {
+            return Ok(None);
         };
-        let d = if chunk[3] == b'=' {
-            0
-        } else {
-            base64_value(chunk[3]).ok_or_else(|| "invalid base64 character".to_string())?
+        let run = |word: &str| {
+            let kind = match word.chars().next()? {
+                '=' => RunKind::Same,
+                '+' => RunKind::Added,
+                '-' => RunKind::Removed,
+                _ => return None,
+            };
+            Some(Run {
+                kind,
+                count: word[1..].parse().ok()?,
+            })
         };
-        output.push((a << 2) | (b >> 4));
-        if chunk[2] != b'=' {
-            output.push((b << 4) | (c >> 2));
-        }
-        if chunk[3] != b'=' {
-            output.push((c << 6) | d);
-        }
+        let runs = text
+            .split_ascii_whitespace()
+            .map(run)
+            .collect::<Option<Vec<_>>>();
+        runs.map(Some).ok_or_else(|| self.bad())
     }
-    Ok(output)
-}
 
-fn base64_value(value: u8) -> Option<u8> {
-    match value {
-        b'A'..=b'Z' => Some(value - b'A'),
-        b'a'..=b'z' => Some(value - b'a' + 26),
-        b'0'..=b'9' => Some(value - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
+    fn breaks_syntax(&mut self, path: &str, after: &str) -> Result<bool> {
+        Ok(self.one("syntax", &[path, after])? == "1")
     }
 }

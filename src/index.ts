@@ -1,15 +1,17 @@
 import type { Plugin } from "@opencode/plugin";
-import { Adaptive } from "./adaptive.js";
+import { Adaptive, type Profile } from "./adaptive.js";
 import { catalog, instructions } from "./prompts.js";
 import { editDiffString } from "@oh-my-pi/pi-natives";
 import { realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Metrics, Snapshots, lock, editArgs } from "./state.js";
 import type { Reference } from "./symbol.js";
 import { repo } from "@oh-my-pi/pi-natives/vcs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { plan, type Change } from "./engine.js";
 import { editInput } from "./input.js";
+import { sidecarPath } from "./sidecar.js";
 
 const writeHint = "Use write to create files or for an intentional full rewrite. Prefer edit with Sloppy for changes to existing files.";
 
@@ -19,10 +21,13 @@ type Context = Parameters<Execute>[1];
 
 type Host = Plugin.Context;
 const keyFor = (session:string, path:string) => `${session}\0${path}`;
+// The built-in file tools expand a leading ~, so the same text must name the same file here.
+const locate = (directory:string, path:string) => resolve(directory,
+  path === "~" || path.startsWith("~/") || (sep === "\\" && path.startsWith("~\\")) ? join(homedir(),path.slice(2)) : path);
 
 // A copied @@:open row must not extend a batch into another repository or its Git metadata.
 async function place(directory:string, path:string, target:string) {
-  for (const name of [target,resolve(directory,path)]) {
+  for (const name of [target,locate(directory,path)]) {
     const parts = name.split(sep);
     const git = parts.findIndex(part => process.platform === "win32"
       ? /^(?:\.git|git~\d+)[. ]*(?::.*)?$/i.test(part) : part.toLowerCase() === ".git");
@@ -38,19 +43,19 @@ async function place(directory:string, path:string, target:string) {
 async function apply(text: string, ctx: Host, context: Context, read: Execute, edit: Execute, compact: boolean,
   cache: Snapshots, preview: boolean, lsp?: Execute) {
   const directory = ctx.location.directory;
-  const key = (p:string) => keyFor(context.sessionID,targets.get(p) ?? resolve(directory,p));
-  const physical = (p:string) => realpath(resolve(directory,p));
+  const key = (p:string) => keyFor(context.sessionID,targets.get(p) ?? locate(directory,p));
+  const physical = (p:string) => realpath(locate(directory,p));
   const assert = (action:string, resources:string[]) => ctx.permission.assert({
     sessionID:context.sessionID, agent:context.agent, action, resources, save:[],
     source:{type:"tool",messageID:context.messageID,id:context.id},
   });
-  async function snapshot(path: string) {
+  async function snapshot(path: string, call = context) {
     let offset = 1;
     const pages: string[] = [];
     let size = 0;
     while (true) {
-      context.signal?.throwIfAborted();
-      const { output } = await read(offset === 1 ? { path } : { path, offset }, { ...context, codemode: true });
+      call.signal?.throwIfAborted();
+      const { output } = await read(offset === 1 ? { path } : { path, offset }, { ...call, codemode: true });
       if (output?.type !== "text" || output.offset !== offset) throw Error(`Expected text: ${path}`);
       if (output.oversized || output.content.includes("\uFFFD")) throw Error("Unsafe read: oversized line or invalid UTF-8");
       size += output.content.length + Number(offset !== 1);
@@ -83,7 +88,7 @@ async function apply(text: string, ctx: Host, context: Context, read: Execute, e
         seen:(first,last)=>cache.seen(key(path),first,last)};
     }, compact, async (path,line,column) => {
       if (!lsp) throw Error("Enable Mason for rename");
-      await assert("lsp",[relative(directory,resolve(directory,path))]);
+      await assert("lsp",[relative(directory,locate(directory,path))]);
       const response = await lsp({operation:"references",path,line,column},context);
       const refs: Reference[] = JSON.parse(String(response.content)).result;
       if (!Array.isArray(refs) || refs.some(r => fileURLToPath(r.uri) !== targets.get(path)))
@@ -92,13 +97,13 @@ async function apply(text: string, ctx: Host, context: Context, read: Execute, e
     });
     const files = [];
     if (!preview) {
-      const check = async (c: Change, expected: string) => {
-        if (await physical(c.path) !== targets.get(c.path) || await snapshot(c.path) !== expected)
+      const check = async (c: Change, expected: string, call = context) => {
+        if (await physical(c.path) !== targets.get(c.path) || await snapshot(c.path,call) !== expected)
           throw Error(`File changed: ${c.path}. Read again.`);
       };
-      const journal: Change[] = [];
+      const journal: Array<Change & {written:string}> = [];
       if (changes.length > 1) {
-        await assert("edit",changes.map(c=>relative(directory,resolve(directory,c.path))));
+        await assert("edit",changes.map(c=>relative(directory,locate(directory,c.path))));
         for (const c of changes) await check(c,c.before);
       }
       try {
@@ -106,19 +111,24 @@ async function apply(text: string, ctx: Host, context: Context, read: Execute, e
           await check(c,c.before);
           context.signal?.throwIfAborted();
           const result = await edit(editArgs(c),context);
-          journal.push(c);
+          // A formatter may have changed the text after the write. Rollback must start from what is on disk.
+          const entry = {...c,written:c.after};
+          journal.push(entry);
+          if (changes.length > 1) entry.written = await snapshot(c.path);
           cache.remember(key(c.path),{type:"text",offset:1,content:c.after},false);
           files.push(...(result.metadata?.files ?? []));
         }
       } catch (error) {
         const remaining = [];
+        // A cancelled call must still put back the files it has written.
+        const undo = {...context,signal:new AbortController().signal};
         for (const c of journal.reverse()) {
           cache.forget(key(c.path));
           try {
-            await check(c,c.after);
-            if (!c.after.trim()) throw Error("Cannot safely reverse empty file");
-            await edit(editArgs({...c,before:c.after,after:c.before}),context);
-            await check(c,c.before);
+            await check(c,c.written,undo);
+            if (!c.written.trim()) throw Error("Cannot safely reverse empty file");
+            await edit(editArgs({path:c.path,before:c.written,after:c.before}),undo);
+            await check(c,c.before,undo);
           } catch { remaining.push(c.path); }
         }
         if (remaining.length) throw Error(`Rollback incomplete; check: ${remaining.join(", ")}. ${error}`,{cause:error});
@@ -143,12 +153,16 @@ export default define({
     const metrics = new Metrics();
     const profile = options.profile ?? "auto";
     if (profile === "legacy" || (options.patch === false && options.edit === false)) return;
+    if (!sidecarPath()) {
+      console.warn(`Sloppy: no sidecar for ${process.platform}-${process.arch}, the built-in tools stay in place`);
+      return;
+    }
     await ctx.tool.hook("execute.after", async event => {
       if (event.status !== "completed") return;
       const path = (event.input as {path?:unknown})?.path;
       if (typeof path !== "string") return;
       if (!["read","write","edit"].includes(event.tool)) return;
-      const absolute = resolve(ctx.location.directory,path);
+      const absolute = locate(ctx.location.directory,path);
       const key = keyFor(event.sessionID,await realpath(absolute).catch(()=>absolute));
       if (event.tool === "read" && event.result.output)
         cache.remember(key,event.result.output as Parameters<Snapshots["remember"]>[1]);
@@ -157,12 +171,10 @@ export default define({
     const legacy = options.legacyCompatibility !== false;
     const adaptive = new Adaptive(options.metrics === false ? undefined : ctx.storage, profile,
       legacy && options.nativeFallback !== false);
-    await ctx.session.hook("context", async event => {
-      const {sessionID,model} = event;
-      const name = `${model.providerID}/${model.id}`;
-      const mode = await adaptive.bind(sessionID,name,event.tools.patch || event.tools.edit ? "direct" : "code",
-        async () => (await ctx.session.get({sessionID})).tokens);
-      metrics.bind(sessionID,name,mode);
+    type Request = Parameters<Parameters<typeof ctx.session.hook<"context">>[1]>[0];
+    const nameOf = ({model}: Request) => `${model.providerID}/${model.id}`;
+    const modeOf = ({tools}: Request) => tools.patch || tools.edit ? "direct" : "code";
+    const describe = (event: Request, mode: Profile) => {
       for (const id of ["patch","edit"]) {
         const tool = event.tools[id];
         if (tool?.description === instructions(id,"compact",false)) tool.description = instructions(id,mode,false);
@@ -171,7 +183,20 @@ export default define({
         if (part.type==="text" && part.text.includes(" // Sloppy"))
           event.system[i]={...part,text:catalog(part.text,mode)};
       });
+    };
+    await ctx.session.hook("context", async event => {
+      const {sessionID} = event, name = nameOf(event);
+      const mode = await adaptive.bind(sessionID,name,modeOf(event),
+        async () => (await ctx.session.get({sessionID})).tokens);
+      metrics.bind(sessionID,name,mode);
+      describe(event,mode);
     });
+    // OpenCode builds these requests from the original tool texts. Different texts would miss the prompt cache.
+    for (const kind of ["compaction","generate"] as const)
+      await ctx.session.hook(kind, async event => {
+        const mode = await adaptive.pinned(event.sessionID,nameOf(event),modeOf(event));
+        if (mode) describe(event,mode);
+      });
     await ctx.session.hook("experimental.idle", async ({sessionID}) => {
       await adaptive.finish(sessionID,async () => (await ctx.session.get({sessionID})).tokens);
     });

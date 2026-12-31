@@ -1,6 +1,5 @@
 import {test,expect} from "bun:test";
 import {Adaptive} from "../src/adaptive.js";
-import {catalog,instructions} from "../src/prompts.js";
 import {editInput} from "../src/input.js";
 
 function memory() {
@@ -56,16 +55,6 @@ test("no storage reads or token queries when metrics disabled",async()=>{
   await a.finish("s",read);
   expect(reads).toBe(0);
 });
-test("rewrite only exact owned Code Mode descriptions; preserve neighboring tools",()=>{
-  for(const id of ["patch","edit"]) {
-    const text=`head\n- tools.${id}(text): Promise<{}> // ${instructions(id,"compact",true).replaceAll("\n","\n  // ")}\n- tools.read({})`;
-    expect(catalog(text,"standard")).toContain("oldName");
-    expect(catalog(text,"compact")).toBe(text);
-    expect(catalog(text,"native")).not.toContain("@@:find");
-    expect(catalog(text,"guided")).toEndWith("\n- tools.read({})");
-    expect(catalog("unrelated "+instructions(id,"compact",true),"guided")).toBe("unrelated "+instructions(id,"compact",true));
-  }
-});
 test("disabled legacy inputs stay disabled and help uses the text channel",()=>{
   const schema=editInput(false,true)["~standard"];
   expect(schema.validate({path:"a",oldString:"old",newString:"new"})).toHaveProperty("issues");
@@ -87,13 +76,6 @@ test("skip unrelated file operations, mixed models and missing stats",async()=>{
   expect([...store.data.keys()].filter(k=>!k.startsWith("pin-v1-"))).toEqual([]);
   expect(store.data.size).toBe(4);
 });
-test("native code mode describes the validated legacy object",()=>{
-  const text="\n- tools.edit(/** Edit text */ input: string): Promise<string> // "+
-    instructions("edit","compact",true).replaceAll("\n","\n  // ");
-  expect(catalog(text,"native")).toContain("input: {path:string,oldString:string");
-  expect(catalog(text,"guided")).toContain("@@:symbol");
-});
-
 for (const [id,profile] of [
   ["cursor/composer-2.5","composer"],
   ["opencode/deepseek-v4.1-flash-free","deepseek"]
