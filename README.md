@@ -1,11 +1,11 @@
-# opencode-sloppy
+# Sloppy for OpenCode
 
 <p align="center">
   <a href="README.md">English</a> |
   <a href="README_RU.md">Русский</a>
 </p>
 
-> **Disclaimer.** This is an independent plugin. It is not affiliated with, endorsed by or maintained by the OpenCode project or Anomaly.
+> **Disclaimer.** This is an independent plugin. It is not affiliated with, endorsed by or maintained by the OpenCode project, Anomaly or the oh-my-pi project.
 
 A server plugin for OpenCode V2. For existing files it offers the Sloppy edit format inside the built-in `patch` and `edit` tools. OpenCode picks the tool for the model. In Code Mode pass the text below to `tools.patch(text)` or `tools.edit(text)`. A direct call takes `{ "input": "..." }` for `edit` and `{ "patchText": "..." }` for `patch`.
 

@@ -1,11 +1,11 @@
-# opencode-sloppy
+# Sloppy для OpenCode
 
 <p align="center">
   <a href="README.md">English</a> |
   <a href="README_RU.md">Русский</a>
 </p>
 
-> **Дисклеймер.** Это независимый плагин. Он не связан с проектом OpenCode и компанией Anomaly, не одобрен и не поддерживается ими.
+> **Дисклеймер.** Это независимый плагин. Он не связан с проектами OpenCode и oh-my-pi и компанией Anomaly, не одобрен и не поддерживается ими.
 
 Серверный плагин OpenCode V2. Для существующих файлов предлагает формат правок Sloppy в штатных инструментах `patch` и `edit`. OpenCode выбирает инструмент для модели. В Code Mode передайте текст ниже в `tools.patch(text)` или `tools.edit(text)`. Прямой вызов принимает `{ "input": "..." }` для `edit` и `{ "patchText": "..." }` для `patch`.
 
